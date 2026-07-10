@@ -19,18 +19,20 @@ import (
 	"github.com/getoptaris/optaris-core/usage"
 )
 
-// errBodyTooLarge 是请求体超过缓冲上限的哨兵（readBuffered 返回）。
-var errBodyTooLarge = errors.New("optaris: 请求体超过缓冲上限")
+// errBodyTooLarge is the sentinel for a request body exceeding the buffer limit (returned by
+// readBuffered).
+var errBodyTooLarge = errors.New("optaris: request body exceeds buffer limit")
 
-// 一个请求的最终归宿（写进 Completed 事件的 Outcome）。
+// A request's final destination (written into the Completed event's Outcome).
 const (
-	outcomeSuccess        = "success"         // 正常完成
-	outcomeFailed         = "failed"          // 全部上游失败 / 超时 / 提交后失败
-	outcomeClientCanceled = "client_canceled" // 客户端断连
-	outcomeRejected       = "rejected"        // 前置失败（缺路由上下文 / 400 / 413 / 404）
+	outcomeSuccess        = "success"         // completed normally
+	outcomeFailed         = "failed"          // all upstreams failed / timed out / failed after committing
+	outcomeClientCanceled = "client_canceled" // client disconnected
+	outcomeRejected       = "rejected"        // pre-flight failure (missing route context / 400 / 413 / 404)
 )
 
-// attemptRecord 记一次向上游发起的尝试结果（失败转移循环里逐次追加）。
+// attemptRecord records the result of one attempt made against an upstream (appended one by one in
+// the failover loop).
 type attemptRecord struct {
 	channelID    string
 	model        string
@@ -40,8 +42,10 @@ type attemptRecord struct {
 	passedCommit bool
 }
 
-// requestState 是单个请求的隐形接缝载体：一进 serve 就创建，随请求推进逐步填充，各阶段
-// 据它冒 Event，出口（defer）据它冒 Completed 并组装抓包。字段填充责任同原网关的 RequestContext。
+// requestState is the invisible seam carrier for a single request: created as soon as serve is
+// entered, filled in gradually as the request progresses; each stage fires its Event from it, and
+// the exit (defer) fires Completed and assembles the capture from it. Field-filling responsibility
+// mirrors the original gateway's RequestContext.
 type requestState struct {
 	reqID      string
 	receivedAt time.Time
@@ -56,7 +60,8 @@ type requestState struct {
 	outcome    string
 	httpStatus int
 
-	// 抓包（仅 capture 为 true 时填）：A 用户头体 + 每次尝试的 B/C（与 attempts 平行同序）+ D 标记。
+	// Capture (filled only when capture is true): A user headers+body + each attempt's B/C (parallel
+	// and in the same order as attempts) + D markers.
 	capture             bool
 	reqHeaders          http.Header
 	reqBody             []byte
@@ -65,8 +70,10 @@ type requestState struct {
 	committedThenFailed bool
 }
 
-// serve 是四格式共用的请求处理管道：取路由上下文 → 缓冲体 → 提取 → 分组校验 → 失败转移代理。
-// 不论成败，都经 defer 的 emitCompleted 在响应写完后冒一条 Completed 事件（含前置失败）。
+// serve is the request-handling pipeline shared by all four formats: read route context → buffer
+// body → extract → group validation → failover proxy. Regardless of success or failure, the
+// deferred emitCompleted fires one Completed event after the response is written (including
+// pre-flight rejections).
 func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Format) {
 	cur := e.settings.Current()
 
@@ -83,45 +90,48 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Form
 		groupID:    rctx.GroupID,
 		session:    rctx.SessionID,
 	}
-	defer e.emitCompleted(st) // 出口：响应写完后才跑（时序铁律），冒 Completed + 组装抓包
+	defer e.emitCompleted(st) // exit: runs only after the response is written (an ironclad ordering rule), fires Completed + assembles the capture
 
-	// 是否抓包：总开关开 + 有订阅者（无人订阅则采集纯属浪费）。开启才采集 A 头体与每次尝试的 B/C。
+	// Whether to capture: master switch on + there are subscribers (with no subscribers, capturing is
+	// pure waste). Only when enabled does it capture the A headers+body and each attempt's B/C.
 	st.capture = cur.CaptureEnabled && e.hasSubscribers()
 	if st.capture {
-		st.reqHeaders = r.Header.Clone() // A 头：读 body 前先拿，使前置失败也留 headers
+		st.reqHeaders = r.Header.Clone() // A headers: grab before reading the body, so pre-flight failures still keep headers
 	}
 
-	// fail-loud：使用方未经 WithRoute 注入路由上下文（或缺 GroupID）——这是接线错误，明确回报。
+	// fail-loud: the consumer did not inject route context via WithRoute (or GroupID is missing) —
+	// this is a wiring bug, reported explicitly.
 	if !hasRoute || rctx.GroupID == "" {
 		e.reject(w, st, format, http.StatusUnauthorized, aierr.Unauthorized,
-			"缺少路由上下文：请在中间件里用 optaris.WithRoute 注入 RouteContext{GroupID}")
+			"missing route context: inject RouteContext{GroupID} via optaris.WithRoute in your middleware")
 		return
 	}
 
-	// 1. 缓冲请求体（可重放，超限 413）。
+	// 1. Buffer the request body (replayable, over-limit 413).
 	body, err := readBuffered(r.Body, cur.MaxRequestBodyBytes)
 	if errors.Is(err, errBodyTooLarge) {
-		e.reject(w, st, format, http.StatusRequestEntityTooLarge, aierr.InvalidArgument, "请求体超过缓冲上限")
+		e.reject(w, st, format, http.StatusRequestEntityTooLarge, aierr.InvalidArgument, "request body exceeds buffer limit")
 		return
 	}
 	if err != nil {
-		e.reject(w, st, format, http.StatusBadRequest, aierr.InvalidArgument, "读取请求体失败")
+		e.reject(w, st, format, http.StatusBadRequest, aierr.InvalidArgument, "failed to read request body")
 		return
 	}
 	if st.capture {
-		st.reqBody = body // A 体：读成功后存
+		st.reqBody = body // A body: store after reading succeeds
 	}
 
-	// 2. 提取 model / 是否流式。Gemini 不支持的 method → 404。
+	// 2. Extract model / streaming flag. A Gemini method that is unsupported → 404.
 	modelName, stream, err := extract(r, format, body)
 	if errors.Is(err, errGeminiUnsupportedMethod) {
 		e.reject(w, st, format, http.StatusNotFound, aierr.NotFound,
-			"不支持的 Gemini method（仅支持 generateContent / streamGenerateContent）")
+			"unsupported Gemini method (only generateContent / streamGenerateContent are supported)")
 		return
 	}
 	st.model, st.stream = modelName, stream
 
-	// 会话标识：优先用使用方注入的；否则用可选 hook；再否则用引擎内置的按格式提取。
+	// Session identifier: prefer the consumer-injected one; otherwise the optional hook; otherwise the
+	// engine's built-in per-format extraction.
 	if st.session == "" {
 		if e.hooks.ExtractSession != nil {
 			st.session = e.hooks.ExtractSession(format, r, body)
@@ -130,23 +140,26 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Form
 		}
 	}
 
-	e.emitReceived(st) // Received：model/stream/session 已知
+	e.emitReceived(st) // Received: model/stream/session known
 
-	// 3. 分组校验：路由上下文指定的分组必须存在于当前快照。
+	// 3. Group validation: the group specified by the route context must exist in the current
+	//    snapshot.
 	snap := e.cache.Current()
 	if _, ok := snap.Group(rctx.GroupID); !ok {
-		e.reject(w, st, format, http.StatusBadRequest, aierr.InvalidArgument, "路由上下文指定的分组不存在")
+		e.reject(w, st, format, http.StatusBadRequest, aierr.InvalidArgument, "the group specified by the route context does not exist")
 		return
 	}
 
-	// 4. 失败转移编排：选上游 → 同一上游最多 N+1 次尝试 → 全败则冷却该 (渠道,模型) 并换下一个
-	//    上游 → T3 软超时只在换上游边界检查 → 全部失败/超时返回聚合 502。提交后失败由代理在
-	//    已提交的流上终止、不进本循环。
+	// 4. Failover orchestration: select an upstream → up to N+1 attempts on the same upstream → all
+	//    failed → cool down that (channel, model) and switch to the next → the T3 soft timeout is only
+	//    checked at upstream-switch boundaries → all failed/timed out returns an aggregated 502.
+	//    Failure after committing is terminated by the proxy on the already-committed stream and does
+	//    not enter this loop.
 	failed := map[string]bool{}
 
 	ch, err := e.selectNext(snap, rctx.GroupID, modelName, st.session, stream, cur, failed)
 	if errors.Is(err, router.ErrNoCandidates) {
-		e.reject(w, st, format, http.StatusBadRequest, aierr.InvalidArgument, "分组内没有支持该模型的可用渠道")
+		e.reject(w, st, format, http.StatusBadRequest, aierr.InvalidArgument, "no available channel in the group supports the requested model")
 		return
 	}
 
@@ -182,17 +195,17 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Form
 				passedCommit: res.Committed,
 			})
 			if st.capture && res.Capture != nil {
-				st.captures = append(st.captures, *res.Capture) // 与 attempts 平行同序
+				st.captures = append(st.captures, *res.Capture) // parallel and in the same order as attempts
 				if res.StrippedUsage {
 					st.strippedUsage = true
 				}
 			}
 			e.emitAttemptEnd(st, ch, idx, res)
 			if res.ClientCanceled || res.Success || res.Committed {
-				done = true // 终态：断连 / 成功 / 已提交（提交后失败不再重试换上游）
+				done = true // terminal state: disconnected / success / committed (no more retries or upstream switches after committing)
 				break
 			}
-			// 提交前失败 → 继续内层重试
+			// pre-commit failure → continue the inner retry
 		}
 		if done {
 			switch {
@@ -201,24 +214,28 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Form
 			case res.Success:
 				st.outcome, st.httpStatus = outcomeSuccess, http.StatusOK
 				st.usage = res.Usage
-				// 会话亲和：只在干净成功时把会话粘到本次成功的渠道并续期 TTL。
+				// Session affinity: only on a clean success, stick the session to the channel that just
+				// succeeded and renew the TTL.
 				if cur.SessionAffinityEnabled && st.session != "" {
 					e.affinity.Bind(rctx.GroupID, st.session, ch.ID, time.Duration(cur.SessionAffinityTTL))
 				}
 			default:
-				// res.Committed && !Success：提交后中途失败，流内错误已由代理写出、200 无法再改。
+				// res.Committed && !Success: failed mid-way after committing; the in-stream error was already
+				// written by the proxy and the 200 can no longer be changed.
 				st.outcome, st.httpStatus = outcomeFailed, http.StatusOK
 				st.committedThenFailed = true
 			}
 			return
 		}
 
-		// 内层 N+1 次全为提交前失败 → 冷却该 (渠道,模型)，渠道并入 failed。
+		// All N+1 inner attempts were pre-commit failures → cool down that (channel, model), and fold the
+		// channel into failed.
 		e.cooldown.Set(ch.ID, modelName, e.now().Add(time.Duration(cur.Cooldown)))
 		failed[ch.ID] = true
 		e.emitFailover(st, ch)
 
-		// 换上游边界检查 T3（软上限：只在此比较 now >= deadline，不打断内层重试）。
+		// Upstream-switch boundary check for T3 (soft cap: only compares now >= deadline here, never
+		// interrupts the inner retry).
 		if !e.now().Before(deadline) {
 			st.outcome, st.httpStatus = outcomeFailed, http.StatusBadGateway
 			writeFailover502(w, format, st.reqID, true /* timedOut */, st.attempts)
@@ -235,10 +252,12 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Form
 	}
 }
 
-// selectNext 选下一个上游：排除已失败渠道与冷却中的 (渠道,模型)；若仅排除失败渠道后仍有
-// 候选、但都在冷却中，则清除这些 (渠道,模型) 的冷却再选。真正无候选 → ErrNoCandidates。
-// 会话亲和（session 非空且开关开）作为旁路短路：候选集算好后若账本绑定的渠道仍在候选集内，
-// 直接复用它（跳过打分）。
+// selectNext picks the next upstream: it excludes already-failed channels and cooled (channel,
+// model) pairs; if excluding only failed channels still leaves candidates but they're all in
+// cooldown, it clears the cooldown on those (channel, model) pairs and reselects. Truly no
+// candidates → ErrNoCandidates. Session affinity (session non-empty and the toggle on) acts as a
+// side-path short-circuit: once the candidate set is computed, if the channel bound in the ledger
+// is still in the candidate set, reuse it directly (skipping scoring).
 func (e *Engine) selectNext(snap *cache.Snapshot, groupID, modelName, session string,
 	stream bool, cur settings.Settings, failed map[string]bool) (*model.Channel, error) {
 
@@ -250,7 +269,7 @@ func (e *Engine) selectNext(snap *cache.Snapshot, groupID, modelName, session st
 		if len(cands) == 0 {
 			return nil, router.ErrNoCandidates
 		}
-		for _, c := range cands { // 这些都在冷却 → 清除，给一次重新探测机会
+		for _, c := range cands { // these are all in cooldown → clear it, giving one more chance to probe
 			e.cooldown.Clear(c.ID, modelName)
 		}
 	}
@@ -258,7 +277,7 @@ func (e *Engine) selectNext(snap *cache.Snapshot, groupID, modelName, session st
 		if chID, ok := e.affinity.Lookup(groupID, session); ok {
 			for _, c := range cands {
 				if c.ID == chID {
-					return c, nil // 命中亲和：复用上次成功渠道，跳过 Score/Select
+					return c, nil // affinity hit: reuse the last successful channel, skip Score/Select
 				}
 			}
 		}
@@ -267,19 +286,20 @@ func (e *Engine) selectNext(snap *cache.Snapshot, groupID, modelName, session st
 	return router.Select(scored, cur.ScoreEpsilon, rand.IntN)
 }
 
-// writeFailover502 写「提交前全部失败」的 502：区分整体超时（T3）与全部上游失败，message 附
-// 全部尝试过的上游错误。写信封前先注入 X-Optaris-Request-Id。
+// writeFailover502 writes the "all failed before commit" 502: it distinguishes overall timeout (T3)
+// from all-upstreams- failed, with the message attaching every attempted upstream's error. It
+// injects X-Optaris-Request-Id before writing the envelope.
 func writeFailover502(w http.ResponseWriter, format model.Format, reqID string, timedOut bool, attempts []attemptRecord) {
 	var b strings.Builder
 	if timedOut {
-		b.WriteString("失败转移整体超时（T3）；已尝试的上游均失败")
+		b.WriteString("failover overall timeout (T3); all attempted upstreams failed")
 	} else {
-		b.WriteString("全部上游均失败")
+		b.WriteString("all upstreams failed")
 	}
-	b.WriteString("：")
+	b.WriteString(": ")
 	for i, a := range attempts {
 		if i > 0 {
-			b.WriteString("；")
+			b.WriteString("; ")
 		}
 		fmt.Fprintf(&b, "[%s/%s] %s: %s", a.channelID, a.model, a.failureClass, a.errorText)
 	}
@@ -287,8 +307,9 @@ func writeFailover502(w http.ResponseWriter, format model.Format, reqID string, 
 	aierr.Write(w, format, http.StatusBadGateway, aierr.Upstream, b.String())
 }
 
-// reject 收口一条前置失败：填 outcome=rejected + httpStatus，再用对应格式的错误信封写出。
-// Completed 事件随后经 serve 的 defer 出口冒出。写信封前先注入 X-Optaris-Request-Id。
+// reject finalizes a pre-flight failure: it sets outcome=rejected + httpStatus, then writes it out
+// with the error envelope of the corresponding format. The Completed event is then emitted via
+// serve's defer exit. It injects X-Optaris-Request-Id before writing the envelope.
 func (e *Engine) reject(w http.ResponseWriter, st *requestState, format model.Format, httpStatus int, kind aierr.Kind, message string) {
 	st.outcome = outcomeRejected
 	st.httpStatus = httpStatus
@@ -296,8 +317,9 @@ func (e *Engine) reject(w http.ResponseWriter, st *requestState, format model.Fo
 	aierr.Write(w, format, httpStatus, kind, message)
 }
 
-// readBuffered 把请求体完整读入缓冲，用 io.LimitReader 限到 limit+1 字节：读到超过 limit
-// 即判定超限（errBodyTooLarge）。完整缓冲供转发重放。
+// readBuffered reads the request body fully into a buffer, capping it at limit+1 bytes with
+// io.LimitReader: reading more than limit means it exceeds the buffer limit (errBodyTooLarge). The
+// full buffer allows forwarding to be replayed.
 func readBuffered(r io.Reader, limit int64) ([]byte, error) {
 	buf, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {

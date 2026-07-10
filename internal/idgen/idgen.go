@@ -1,7 +1,8 @@
-// Package idgen 只为引擎生成一次请求的关联 id。
+// Package idgen only generates the correlation id for a single request for the engine.
 //
-// 资源 id（渠道 / 分组）与 API Key 密钥串的生成属使用方职责（配置与鉴权都在引擎外），
-// 故引擎只需 NewRequestID 这一个产物。
+// Generating resource ids (channel / group) and the API Key secret string is the consumer's
+// responsibility (both config and auth live outside the engine), so the engine needs only this one
+// artifact: NewRequestID.
 package idgen
 
 import (
@@ -9,21 +10,25 @@ import (
 	"encoding/base32"
 )
 
-// enc 用无填充的标准 base32（A-Z2-7，无 '=' 尾）：便于直接拼接前缀，长度恒定。
+// enc uses standard base32 without padding (A-Z2-7, no trailing '='): convenient for directly
+// concatenating prefixes, with a constant length.
 var enc = base32.StdEncoding.WithPadding(base32.NoPadding)
 
-// randToken 读 nBytes 加密随机字节并 base32 编码。
+// randToken reads nBytes of cryptographically random bytes and base32-encodes them.
 //
-// crypto/rand.Read 失败意味着操作系统熵源损坏——这是不可恢复的系统级故障，
-// 继续返回弱随机远比直接崩溃危险，故 panic 而非吞掉错误。
+// A failure of crypto/rand.Read means the OS entropy source is broken — an unrecoverable
+// system-level fault; continuing to return weak randomness is far more dangerous than crashing
+// outright, so we panic rather than swallow the error.
 func randToken(nBytes int) string {
 	b := make([]byte, nBytes)
 	if _, err := rand.Read(b); err != nil {
-		panic("idgen: crypto/rand 失败: " + err.Error())
+		panic("idgen: crypto/rand failed: " + err.Error())
 	}
 	return enc.EncodeToString(b)
 }
 
-// NewRequestID 生成一次请求的关联 id：req_ + 26 字符（128 bit）。当使用方未经
-// RouteContext.RequestID 提供关联 id 时由引擎兜底生成，兼作观测事件与抓包的关联键。
+// NewRequestID generates the correlation id for a single request: req_ + 26 characters (128 bit).
+// When the consumer does not supply a correlation id via RouteContext.RequestID, the engine
+// generates one as a fallback, doubling as the correlation key for observability events and
+// captures.
 func NewRequestID() string { return "req_" + randToken(16) }

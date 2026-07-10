@@ -10,7 +10,8 @@ import (
 	"github.com/getoptaris/optaris-core/settings"
 )
 
-// waitFor 轮询等待 cond 成立（Completed 事件在服务端 defer 里冒出，可能略晚于客户端读完响应）。
+// waitFor polls until cond holds (the Completed event is emitted in the server's defer, which may
+// lag slightly behind the client finishing the response read).
 func waitFor(t *testing.T, d time.Duration, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(d)
@@ -20,7 +21,7 @@ func waitFor(t *testing.T, d time.Duration, cond func() bool) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatalf("等待条件超时（%v）", d)
+	t.Fatalf("timed out waiting for condition (%v)", d)
 }
 
 func (rec *eventRecorder) waitCompleted(t *testing.T) optaris.Event {
@@ -30,7 +31,8 @@ func (rec *eventRecorder) waitCompleted(t *testing.T) optaris.Event {
 	return ev
 }
 
-// 四格式非流式成功：证明四个 Handler 都能跑通、Completed 汇总正确。
+// Four-format non-streaming success: proves all four Handlers work end-to-end and the Completed
+// summary is correct.
 func TestAllFormatsNonStreamSuccess(t *testing.T) {
 	formats := []model.Format{
 		model.FormatOpenAIChat, model.FormatOpenAIResponses, model.FormatClaude, model.FormatGemini,
@@ -61,7 +63,7 @@ func TestAllFormatsNonStreamSuccess(t *testing.T) {
 	}
 }
 
-// Received → AttemptStart → AttemptEnd → Completed（非流式无 FirstToken/Committed）。
+// Received → AttemptStart → AttemptEnd → Completed (non-streaming has no FirstToken/Committed).
 func TestNonStreamPhaseSequence(t *testing.T) {
 	up := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
 	cfg := singleChannelConfig("g1", "ch1", up.URL(), "test-model")
@@ -89,7 +91,8 @@ func TestNonStreamPhaseSequence(t *testing.T) {
 	}
 }
 
-// 流式：证明 proxy 的 commit/first-token 瞬时点被实时冒成 PhaseCommitted / PhaseFirstToken。
+// Streaming: proves the proxy's commit/first-token instants are emitted in real time as
+// PhaseCommitted / PhaseFirstToken.
 func TestStreamingEmitsFirstTokenAndCommitted(t *testing.T) {
 	up := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat, stream: true})
 	cfg := singleChannelConfig("g1", "ch1", up.URL(), "test-model")
@@ -115,7 +118,8 @@ func TestStreamingEmitsFirstTokenAndCommitted(t *testing.T) {
 	}
 }
 
-// 失败转移：给「坏渠道」更低价格权重使其被先选，全败后冷却换到「好渠道」成功。
+// Failover: give the "bad channel" a lower price weight so it's picked first; after it fails
+// entirely, cool it down and switch to the "good channel" for success.
 func TestFailoverSwitchesUpstream(t *testing.T) {
 	bad := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat, statusCode: http.StatusInternalServerError})
 	good := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
@@ -127,7 +131,7 @@ func TestFailoverSwitchesUpstream(t *testing.T) {
 		Groups:   []model.Group{{ID: "g1", Name: "g1", ChannelIDs: []string{"bad", "good"}}},
 		Settings: settings.Default(),
 	}
-	cfg.Settings.DefaultRetryN = 0 // 每上游一次尝试，断言更干净
+	cfg.Settings.DefaultRetryN = 0 // one attempt per upstream, for cleaner assertions
 	rec := &eventRecorder{}
 	te := newTestEngine(t, cfg)
 	te.eng.OnEvent(rec.sink)
@@ -153,22 +157,22 @@ func TestFailoverSwitchesUpstream(t *testing.T) {
 	}
 }
 
-// 缺路由上下文 → fail-loud 401。
+// Missing route context → fail-loud 401.
 func TestMissingRouteContextFailsLoud(t *testing.T) {
 	up := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
 	cfg := singleChannelConfig("g1", "ch1", up.URL(), "test-model")
 	te := newTestEngine(t, cfg)
 
-	resp, _ := te.call(t, callFor(model.FormatOpenAIChat, "test-model", false), "" /* 不注入 group */, "", "")
+	resp, _ := te.call(t, callFor(model.FormatOpenAIChat, "test-model", false), "" /* no group injected */, "", "")
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", resp.StatusCode)
 	}
 	if up.Hits() != 0 {
-		t.Fatalf("upstream hits = %d, want 0 (不该转发)", up.Hits())
+		t.Fatalf("upstream hits = %d, want 0 (should not forward)", up.Hits())
 	}
 }
 
-// 分组不存在 → 400。
+// Group does not exist → 400.
 func TestUnknownGroupRejected(t *testing.T) {
 	up := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
 	cfg := singleChannelConfig("g1", "ch1", up.URL(), "test-model")
@@ -180,7 +184,7 @@ func TestUnknownGroupRejected(t *testing.T) {
 	}
 }
 
-// RequestID 回显：使用方注入的 RequestID 原样成为 Event.ReqID。
+// RequestID echo: the RequestID injected by the consumer becomes Event.ReqID verbatim.
 func TestRequestIDEchoed(t *testing.T) {
 	up := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
 	cfg := singleChannelConfig("g1", "ch1", up.URL(), "test-model")
@@ -198,7 +202,8 @@ func TestRequestIDEchoed(t *testing.T) {
 	}
 }
 
-// 抓包：开启后 Completed 携带 CaptureData，鉴权头已打码、body 明文。
+// Capture: once enabled, Completed carries CaptureData with auth headers redacted and body in
+// plaintext.
 func TestCaptureCarriedOnCompleted(t *testing.T) {
 	up := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
 	cfg := singleChannelConfig("g1", "ch1", up.URL(), "test-model")
@@ -223,13 +228,13 @@ func TestCaptureCarriedOnCompleted(t *testing.T) {
 	if ev.Capture.Attempts[0].RespStatus != http.StatusOK {
 		t.Fatalf("attempt resp status = %d, want 200", ev.Capture.Attempts[0].RespStatus)
 	}
-	// A 头鉴权应打码：客户端发的是 Authorization: Bearer user-secret。
+	// The A-side auth header should be redacted: the client sent Authorization: Bearer user-secret.
 	if got := ev.Capture.ReqHeaders.Get("Authorization"); got == "Bearer user-secret" || got == "" {
 		t.Fatalf("A Authorization = %q, want redacted", got)
 	}
 }
 
-// failed_only 模式：一次成功不记抓包。
+// failed_only mode: a one-shot success is not captured.
 func TestCaptureFailedOnlySkipsSuccess(t *testing.T) {
 	up := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
 	cfg := singleChannelConfig("g1", "ch1", up.URL(), "test-model")
@@ -246,23 +251,23 @@ func TestCaptureFailedOnlySkipsSuccess(t *testing.T) {
 	}
 	ev := rec.waitCompleted(t)
 	if ev.Capture != nil {
-		t.Fatalf("failed_only 下成功请求不该带 Capture，got %+v", ev.Capture)
+		t.Fatalf("a successful request under failed_only should not carry Capture, got %+v", ev.Capture)
 	}
 }
 
-// 配置热更新：LoadConfig 后新增分组对后续请求立即生效。
+// Config hot-reload: a group added via LoadConfig takes effect immediately for subsequent requests.
 func TestLoadConfigHotReload(t *testing.T) {
 	up := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
 	cfg := singleChannelConfig("g1", "ch1", up.URL(), "test-model")
 	te := newTestEngine(t, cfg)
 
-	// g2 尚不存在 → 400。
+	// g2 does not exist yet → 400.
 	resp, _ := te.call(t, callFor(model.FormatOpenAIChat, "test-model", false), "g2", "", "")
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("pre-reload status = %d, want 400", resp.StatusCode)
 	}
 
-	// 热更新：加入 g2（复用同一渠道）。
+	// Hot-reload: add g2 (reusing the same channel).
 	newCfg := optaris.Config{
 		Channels: []model.Channel{{ID: "ch1", Name: "ch1", BaseURL: up.URL(), APIKey: "x", Models: []string{"test-model"}, Enabled: true}},
 		Groups: []model.Group{
@@ -279,7 +284,8 @@ func TestLoadConfigHotReload(t *testing.T) {
 	}
 }
 
-// 会话亲和：同 session 的两次请求粘到同一渠道（第一次成功后绑定，第二次复用）。
+// Session affinity: two requests with the same session stick to the same channel (bound after the
+// first success, reused on the second).
 func TestSessionAffinityStickiness(t *testing.T) {
 	a := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
 	b := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
@@ -294,14 +300,14 @@ func TestSessionAffinityStickiness(t *testing.T) {
 	cfg.Settings.DefaultRetryN = 0
 	te := newTestEngine(t, cfg)
 
-	// OpenAI 走 header session_id；用 X-Test-Session 注入到 RouteContext.SessionID。
+	// OpenAI uses the session_id header; inject it into RouteContext.SessionID via X-Test-Session.
 	for i := 0; i < 4; i++ {
 		resp, body := te.call(t, callFor(model.FormatOpenAIChat, "test-model", false), "g1", "sess-1", "")
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("call %d status = %d, body = %s", i, resp.StatusCode, body)
 		}
 	}
-	// 4 次全部粘到同一渠道：一个上游 4 次命中、另一个 0 次。
+	// All 4 stick to the same channel: one upstream gets 4 hits, the other 0.
 	if !((a.Hits() == 4 && b.Hits() == 0) || (a.Hits() == 0 && b.Hits() == 4)) {
 		t.Fatalf("affinity not sticky: a=%d b=%d, want one of them 4 and the other 0", a.Hits(), b.Hits())
 	}

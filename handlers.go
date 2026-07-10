@@ -6,30 +6,32 @@ import (
 	"github.com/getoptaris/optaris-core/model"
 )
 
-// 四个数据面入口，每种入站格式一个 http.Handler，内部共用同一条 serve 管道。使用方把它们挂到
-// 自己的 mux 上、外面套自己的鉴权中间件，并在中间件里用 WithRoute 注入 RouteContext。
+// The four data-plane entry points, one http.Handler per inbound format, all sharing the same serve
+// pipeline internally. The consumer mounts them on its own mux, wraps them with its own auth
+// middleware, and injects RouteContext via WithRoute in that middleware.
 //
-// 建议挂载路径（与各家 SDK 的原生路径一致）：
+// Suggested mount paths (matching each SDK's native path):
 //   - OpenAIChatHandler      → POST /v1/chat/completions
 //   - OpenAIResponsesHandler → POST /v1/responses
 //   - ClaudeHandler          → POST /v1/messages
 //   - GeminiHandler          → POST /v1beta/models/{modelAndMethod}
 //
-// Gemini 的 model:method 从 path 解析：既支持上面的 ServeMux 通配挂载，也支持任意前缀挂载
-// （从 URL.Path 的 /models/ 之后回落解析，见 extractGemini）。
+// Gemini's model:method is parsed from the path: it supports both the ServeMux wildcard mount above
+// and mounting under an arbitrary prefix (falling back to parsing after /models/ in URL.Path, see
+// extractGemini).
 
-// OpenAIChatHandler 返回 OpenAI Chat Completions 格式的处理器。
+// OpenAIChatHandler returns the handler for the OpenAI Chat Completions format.
 func (e *Engine) OpenAIChatHandler() http.Handler { return e.handlerFor(model.FormatOpenAIChat) }
 
-// OpenAIResponsesHandler 返回 OpenAI Responses 格式的处理器。
+// OpenAIResponsesHandler returns the handler for the OpenAI Responses format.
 func (e *Engine) OpenAIResponsesHandler() http.Handler {
 	return e.handlerFor(model.FormatOpenAIResponses)
 }
 
-// ClaudeHandler 返回 Claude Messages 格式的处理器。
+// ClaudeHandler returns the handler for the Claude Messages format.
 func (e *Engine) ClaudeHandler() http.Handler { return e.handlerFor(model.FormatClaude) }
 
-// GeminiHandler 返回 Gemini generateContent / streamGenerateContent 格式的处理器。
+// GeminiHandler returns the handler for the Gemini generateContent / streamGenerateContent format.
 func (e *Engine) GeminiHandler() http.Handler { return e.handlerFor(model.FormatGemini) }
 
 func (e *Engine) handlerFor(format model.Format) http.Handler {

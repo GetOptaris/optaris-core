@@ -1,8 +1,8 @@
 package optaris_test
 
-// 黑盒测试 harness：以「使用方」身份从模块外部驱动引擎——New + 四个 Handler + 一个用
-// WithRoute 注入 RouteContext 的中间件 + 可配置 mock 上游。既验证行为，也验证公开 API
-// 对一个真实使用方是否够用。
+// Black-box test harness: drives the engine from outside the module as a "consumer" would — New +
+// the four Handlers + a middleware that injects RouteContext via WithRoute + a configurable mock
+// upstream. It verifies both behavior and whether the public API is sufficient for a real consumer.
 
 import (
 	"context"
@@ -21,14 +21,17 @@ import (
 	"github.com/getoptaris/optaris-core/settings"
 )
 
-// testEngine 把引擎挂到一个 httptest.Server 上，前置一个从测试头注入 RouteContext 的中间件。
+// testEngine mounts the engine on an httptest.Server, fronted by a middleware that injects
+// RouteContext from test headers.
 type testEngine struct {
 	eng *optaris.Engine
 	srv *httptest.Server
 }
 
-// newTestEngine 用给定配置起引擎与前端 server。中间件约定：
-//   - X-Test-Group   → RouteContext.GroupID（缺省则不注入路由上下文，用于测 fail-loud）
+// newTestEngine starts the engine and its front-end server with the given config. Middleware
+// convention:
+//   - X-Test-Group → RouteContext.GroupID (absent → no route context injected, used to test
+//     fail-loud)
 //   - X-Test-Req     → RouteContext.RequestID
 //   - X-Test-Session → RouteContext.SessionID
 func newTestEngine(t *testing.T, cfg optaris.Config, opts ...optaris.Option) *testEngine {
@@ -58,7 +61,8 @@ func newTestEngine(t *testing.T, cfg optaris.Config, opts ...optaris.Option) *te
 	return te
 }
 
-// call 发一次请求；group 空则不注入路由上下文。session/reqID 可空。
+// call sends one request; an empty group means no route context is injected. session/reqID may be
+// empty.
 func (te *testEngine) call(t *testing.T, c aiCall, group, session, reqID string) (*http.Response, string) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, te.srv.URL+c.path, strings.NewReader(c.body))
@@ -86,9 +90,10 @@ func (te *testEngine) call(t *testing.T, c aiCall, group, session, reqID string)
 	return resp, string(b)
 }
 
-// ---- 配置构造 ----
+// ---- config construction ----
 
-// singleChannelConfig 造一份「一个分组 + 一个渠道（指向 upstreamURL）」的最小配置。
+// singleChannelConfig builds a minimal config of "one group + one channel (pointing at
+// upstreamURL)".
 func singleChannelConfig(groupID, channelID, upstreamURL, modelName string) optaris.Config {
 	return optaris.Config{
 		Channels: []model.Channel{{ID: channelID, Name: channelID, BaseURL: upstreamURL, APIKey: "up-secret", Models: []string{modelName}, Enabled: true}},
@@ -97,7 +102,7 @@ func singleChannelConfig(groupID, channelID, upstreamURL, modelName string) opta
 	}
 }
 
-// ---- mock 上游（自 e2e/upstream_test.go 移植，cfg.format 改用 model.Format）----
+// ---- mock upstream (ported from e2e/upstream_test.go, cfg.format switched to model.Format) ----
 
 type upstreamConfig struct {
 	format     model.Format
@@ -265,7 +270,7 @@ func nonStreamBody(format model.Format, withUsage bool) string {
 	}
 }
 
-// ---- 请求构造 ----
+// ---- request construction ----
 
 type aiCall struct {
 	path    string
@@ -302,9 +307,10 @@ func mustJSON(v any) string {
 	return string(b)
 }
 
-// ---- OnEvent 采集 ----
+// ---- OnEvent collection ----
 
-// eventRecorder 线程安全地收集 OnEvent 冒出的事件，供断言阶段序列。
+// eventRecorder thread-safely collects the events emitted by OnEvent, for asserting the phase
+// sequence.
 type eventRecorder struct {
 	mu     sync.Mutex
 	events []optaris.Event

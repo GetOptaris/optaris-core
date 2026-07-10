@@ -5,7 +5,8 @@ import (
 	"testing"
 )
 
-// writeInChunks 把 s 按 size 字节一截喂给 writer（模拟任意网络分块边界）。
+// writeInChunks feeds s to the writer in size-byte slices (simulating arbitrary network chunk
+// boundaries).
 func writeInChunks(sw *usageStripWriter, s string, size int) {
 	b := []byte(s)
 	for i := 0; i < len(b); i += size {
@@ -17,8 +18,9 @@ func writeInChunks(sw *usageStripWriter, s string, size int) {
 	}
 }
 
-// TestStripWriter_ByteExact：非 usage 帧字节原样透传、唯独 usage-only 帧整段丢弃；
-// 且无论字节如何分块（含把 usage 帧劈成两半），结果一致。
+// TestStripWriter_ByteExact: non-usage frames pass through byte-for-byte, only usage-only frames
+// are dropped whole; and regardless of how the bytes are chunked (including splitting a usage frame
+// in half), the result is identical.
 func TestStripWriter_ByteExact(t *testing.T) {
 	const (
 		f1    = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"
@@ -27,7 +29,7 @@ func TestStripWriter_ByteExact(t *testing.T) {
 		done  = "data: [DONE]\n\n"
 	)
 	in := f1 + f2 + usage + done
-	want := f1 + f2 + done // 仅去掉 usage 帧
+	want := f1 + f2 + done // only the usage frame removed
 
 	for _, size := range []int{1, 3, 7, 16, 1000} {
 		rec := httptest.NewRecorder()
@@ -40,7 +42,7 @@ func TestStripWriter_ByteExact(t *testing.T) {
 	}
 }
 
-// TestStripWriter_CRLF：兼容 \r\n\r\n 事件边界。
+// TestStripWriter_CRLF: tolerates \r\n\r\n event boundaries.
 func TestStripWriter_CRLF(t *testing.T) {
 	f1 := "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\r\n\r\n"
 	usage := "data: {\"choices\":[],\"usage\":{\"total_tokens\":15}}\r\n\r\n"
@@ -55,7 +57,7 @@ func TestStripWriter_CRLF(t *testing.T) {
 	}
 }
 
-// TestStripWriter_KeepsNonUsage：不含 usage 帧时全量透传、一字节不差。
+// TestStripWriter_KeepsNonUsage: with no usage frame, everything passes through, not a byte off.
 func TestStripWriter_KeepsNonUsage(t *testing.T) {
 	in := "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n" + "data: [DONE]\n\n"
 	rec := httptest.NewRecorder()
@@ -63,19 +65,20 @@ func TestStripWriter_KeepsNonUsage(t *testing.T) {
 	writeInChunks(sw, in, 4)
 	sw.finish()
 	if got := rec.Body.String(); got != in {
-		t.Errorf("无 usage 帧应全量透传: got %q want %q", got, in)
+		t.Errorf("no usage frame should pass through in full: got %q want %q", got, in)
 	}
 }
 
-// TestStripWriter_FinishDropsTrailingUsage：末尾未以空行收尾的 usage 帧，finish 时也剥离。
+// TestStripWriter_FinishDropsTrailingUsage: a trailing usage frame not terminated by a blank line
+// is also stripped at finish.
 func TestStripWriter_FinishDropsTrailingUsage(t *testing.T) {
 	f1 := "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"
-	trailingUsage := "data: {\"choices\":[],\"usage\":{\"total_tokens\":9}}\n" // 无收尾空行
+	trailingUsage := "data: {\"choices\":[],\"usage\":{\"total_tokens\":9}}\n" // no trailing blank line
 	rec := httptest.NewRecorder()
 	sw := newUsageStripWriter(rec, rec)
 	writeInChunks(sw, f1+trailingUsage, 6)
 	sw.finish()
 	if got := rec.Body.String(); got != f1 {
-		t.Errorf("末尾未收尾 usage 帧应被剥离: got %q want %q", got, f1)
+		t.Errorf("an unterminated trailing usage frame should be stripped: got %q want %q", got, f1)
 	}
 }

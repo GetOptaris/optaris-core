@@ -8,30 +8,38 @@ import (
 	"github.com/getoptaris/optaris-core/settings"
 )
 
-// relEps 是除零保护用的相对极小量：当某「越低越好」指标的最优值为 0（如免费渠道价格
-// 权重 0）时，用 (min+eps)/(x+eps) 代替 min/x，eps = 该指标最大值 × relEps。eps 只做微
-// 小平移、不改函数单调性，故不会反转排序。
+// relEps is a relative epsilon for division-by-zero protection: when the optimum of a
+// "lower is better" metric is 0 (e.g. a free channel with price weight 0), use
+// (min+eps)/(x+eps) instead of min/x, with eps = that metric's max value × relEps. eps only
+// shifts values slightly and does not change the function's monotonicity, so it never reverses
+// the ordering.
 const relEps = 1e-9
 
-// MetricsSource 是打分所需的动态指标来源（按 (渠道, 模型) 查）。抽成接口便于测试注入
-// 构造样本；生产传 *stats.Window。
+// MetricsSource is the source of dynamic metrics needed for scoring (looked up by (channel,
+// model)). Abstracted into an interface for easy test injection of constructed samples;
+// production passes *stats.Window.
 type MetricsSource interface {
 	Metrics(channelID, model string) stats.Metrics
 }
 
-// Scored 是一个候选渠道及其归一化得分 ∈ (0,1]。
+// Scored is a candidate channel and its normalized score ∈ (0,1].
 type Scored struct {
 	Channel *model.Channel
 	Score   float64
 }
 
-// Score 对候选集按四指标比值归一化加权打分。
+// Score scores the candidate set with a 4-metric ratio-normalized weighted score.
 //
-//   - 价格（静态，越低越好）、成功率 / 首 token / 速度（动态，按 (渠道, model) 取自 src）。
-//   - 归一化在「当前候选集」内做：越低越好 n=min/x，越高越好 n=x/max；最优恒为 1。
-//   - 冷启动 / 某指标无样本者：该项 n=1（最优），且不参与该指标的 min/max（见 norm* 实现）。
-//   - stream=false 走退化公式：只算价格 + 成功率，丢首 token 与速度。
-//   - 原始加权和再除以「本次参与的权重之和」，得分落在 (0,1] 且与权重绝对量级无关。
+//   - Price (static, lower is better), success rate / first-token / speed (dynamic, taken from src
+//     by (channel, model)).
+//   - Normalization is done within the "current candidate set": lower is better n=min/x, higher is
+//     better n=x/max; the optimum is always 1.
+//   - Cold-start / no-sample entries for a metric: n=1 (the optimum) for that item, and it does not
+//     participate in that metric's min/max (see the norm* implementations).
+//   - stream=false uses the degraded formula: only price + success rate, dropping first-token and
+//     speed.
+//   - The raw weighted sum is divided by "the sum of the weights that participated this time", so
+//     the score falls in (0,1] and is independent of the absolute magnitude of the weights.
 func Score(candidates []*model.Channel, modelName string, src MetricsSource, w settings.Weights, stream bool) []Scored {
 	n := len(candidates)
 	if n == 0 {
@@ -48,7 +56,7 @@ func Score(candidates []*model.Channel, modelName string, src MetricsSource, w s
 	spdHas := make([]bool, n)
 
 	for i, ch := range candidates {
-		price[i], priceHas[i] = ch.PriceWeight, true // 价格静态、恒有
+		price[i], priceHas[i] = ch.PriceWeight, true // price is static, always present
 		m := src.Metrics(ch.ID, modelName)
 		succ[i], succHas[i] = m.SuccessRate, m.HasSuccess
 		ft[i], ftHas[i] = m.FirstTokenMs, m.HasFirstToken
@@ -67,7 +75,7 @@ func Score(candidates []*model.Channel, modelName string, src MetricsSource, w s
 	if stream {
 		wSum += w.FirstToken + w.Speed
 	}
-	if wSum == 0 { // 防御异常配置（四权重全 0）：避免除零，退化为不区分候选。
+	if wSum == 0 { // guard against a bad config (all four weights 0): avoid division by zero, degrade to not distinguishing candidates.
 		wSum = 1
 	}
 
@@ -82,11 +90,13 @@ func Score(candidates []*model.Channel, modelName string, src MetricsSource, w s
 	return out
 }
 
-// normLowerBetter 对「越低越好」指标做比值归一化到 (0,1]：n=min/x。
+// normLowerBetter ratio-normalizes a "lower is better" metric to (0,1]: n=min/x.
 //
-//   - has[i]=false（冷启动 / 无样本）→ n[i]=1，且该项不参与 min/max。
-//   - 全无数据或全相等（min==max，含只有一个有效值）→ 整列记 1，不改排序。
-//   - 最优值 min==0（除零）→ 改用 (min+eps)/(x+eps)，eps=maxV*relEps，防止整列塌成 0。
+//   - has[i]=false (cold start / no sample) → n[i]=1, and the item does not participate in min/max.
+//   - all missing data or all equal (min==max, including only one valid value) → the whole column
+//     records 1, ordering unchanged.
+//   - optimum min==0 (division by zero) → switch to (min+eps)/(x+eps), eps=maxV*relEps, to prevent
+//     the whole column collapsing to 0.
 func normLowerBetter(vals []float64, has []bool) []float64 {
 	n := make([]float64, len(vals))
 	minV, maxV, any := math.Inf(1), math.Inf(-1), false
@@ -117,16 +127,17 @@ func normLowerBetter(vals []float64, has []bool) []float64 {
 			n[i] = 1
 			continue
 		}
-		n[i] = (minV + eps) / (v + eps) // eps=0 时即退化为 minV/v
+		n[i] = (minV + eps) / (v + eps) // when eps=0 this degrades to minV/v
 	}
 	return n
 }
 
-// normHigherBetter 对「越高越好」指标做比值归一化到 (0,1]：n=x/max。
+// normHigherBetter ratio-normalizes a "higher is better" metric to (0,1]: n=x/max.
 //
-//   - has[i]=false → n[i]=1，且该项不参与 min/max。
-//   - 全无数据或全相等（min==max）→ 整列记 1。
-//   - 无需除零保护：max==0 只可能在所有有效值都为 0 时出现，那已落入 min==max 分支。
+//   - has[i]=false → n[i]=1, and the item does not participate in min/max.
+//   - all missing data or all equal (min==max) → the whole column records 1.
+//   - no division-by-zero protection needed: max==0 can only happen when all valid values are 0,
+//     which already falls into the min==max branch.
 func normHigherBetter(vals []float64, has []bool) []float64 {
 	n := make([]float64, len(vals))
 	minV, maxV, any := math.Inf(1), math.Inf(-1), false

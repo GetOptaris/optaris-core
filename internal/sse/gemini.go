@@ -2,15 +2,17 @@ package sse
 
 import "encoding/json"
 
-// geminiClassifier 实现 Gemini :streamGenerateContent?alt=sse 流的分类。该格式无 event:
-// 字段，全是 `data: {json}` chunk。
+// geminiClassifier classifies the Gemini :streamGenerateContent?alt=sse stream. This format has no
+// event: field — it is all `data: {json}` chunks.
 //
-//	开始   : 第一个真正的响应 chunk（含 candidates 或 usageMetadata；纯 error chunk 不算）
-//	含内容 : 某 candidate 的 content.parts 非空（按长度判，functionCall / inlineData 无
-//	         text 也算内容）
-//	结束   : 某 candidate 带非空 finishReason（末 chunk 常同时含 parts 与 finishReason，
-//	         故同帧可既 IsContent 又 IsEnd）
-//	usage  : 顶层 usageMetadata 非空的 chunk（每个带它的都标；取最后一个由 usage 提取负责）
+//	start   : first real response chunk (carries candidates or usageMetadata; a pure error chunk does
+//	          not count)
+//	content : a candidate's content.parts is non-empty (judged by length; functionCall / inlineData
+//	          with no text still counts as content)
+//	end     : a candidate carries a non-empty finishReason (the last chunk often carries both parts
+//	          and finishReason, so the same frame can be both IsContent and IsEnd)
+//	usage   : chunk whose top-level usageMetadata is non-empty (every one carrying it is marked;
+//	          taking the last is the usage extraction's job)
 type geminiClassifier struct{}
 
 type geminiChunk struct {
@@ -27,15 +29,16 @@ func (geminiClassifier) Classify(frame Frame, state *ParseState) Classification 
 	var c Classification
 	var chunk geminiChunk
 	if json.Unmarshal([]byte(frame.Data), &chunk) != nil {
-		return c // 解析失败：全 false，不推进 state（下个有效 chunk 再当首帧）
+		return c // parse failed: all false, does not advance state (the next valid chunk becomes the first frame)
 	}
 
-	// 纯 error chunk（无 candidates 也无 usageMetadata，如 {"error":{...}}）不是开始事件：
-	// 不 markStart，让「只有 error 的流」表现为无 IsStart，供代理判为提交前失败。
+	// A pure error chunk (no candidates and no usageMetadata, e.g. {"error":{...}}) is not a start
+	// event: no markStart, so an "error-only stream" shows no IsStart, letting the proxy treat it as a
+	// pre-commit failure.
 	if len(chunk.Candidates) == 0 && !jsonPresent(chunk.UsageMetadata) {
 		return c
 	}
-	markStart(&c, state) // 首个真正的响应 chunk = 开始事件（首次）
+	markStart(&c, state) // first real response chunk = start event (first time)
 
 	hasContent, hasFinish := false, false
 	for _, cand := range chunk.Candidates {

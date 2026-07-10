@@ -7,38 +7,43 @@ import (
 	"github.com/getoptaris/optaris-core/model"
 )
 
-// RawUsage 是携带 usage 的事件那段未解析的原始 JSON。本包只负责**指出**「这个事件带
-// usage」并把**整条事件 data** 原样交出，不解析字段、不认识各格式语义；所有 token 字段
-// 映射（prompt_tokens / usageMetadata / cache_creation …）一律归 usage 提取层。这样本包保持纯
-// 分帧 + 分类、与具体 token 字段解耦，usage 映射改动时不必动这里。
+// RawUsage is the unparsed raw JSON of the event that carries usage. This package only **points
+// out** that "this event carries usage" and hands out the **entire event data** verbatim, without
+// parsing fields or understanding each format's semantics; all token-field mapping (prompt_tokens /
+// usageMetadata / cache_creation ...) belongs entirely to the usage extraction layer. This keeps
+// the package pure framing + classification, decoupled from concrete token fields, so it need not
+// change when usage mapping changes.
 type RawUsage = json.RawMessage
 
-// Classification 是对单帧的统一判定。
+// Classification is the unified verdict for a single frame.
 type Classification struct {
-	Ignore         bool     // 应忽略(如 Claude ping)，不参与首事件判定与转发计时
-	IsStart        bool     // 协议开始事件(提交点)，每流仅首个为真
-	IsContent      bool     // 该事件真正含内容(每个含内容事件都为真)——代理据此刷新「末内容时刻」
-	IsFirstContent bool     // 首个含内容事件(首 token 计时点)，是 IsContent 中的第一个
-	IsEnd          bool     // 协议结束事件
-	Usage          RawUsage // 若该事件携带 usage，给出整条事件 data 的原始 JSON，否则 nil
+	Ignore         bool     // should be ignored (e.g. Claude ping); excluded from start-event verdict and forwarding timing
+	IsStart        bool     // protocol start event (commit point); true only for the first one per stream
+	IsContent      bool     // this event truly carries content (true for every content-bearing event) — the proxy refreshes the "last-content moment" from it
+	IsFirstContent bool     // first content-bearing event (first-token timing point); the first among IsContent
+	IsEnd          bool     // protocol end event
+	Usage          RawUsage // if this event carries usage, gives the raw JSON of the entire event data, otherwise nil
 }
 
-// ParseState 记录单个流的进度，使 IsStart / IsFirstContent 只在第一次为真。每个流配一个。
+// ParseState records a single stream's progress so IsStart / IsFirstContent are true only the first
+// time. One per stream.
 type ParseState struct {
-	started      bool // 已见过开始事件
-	firstContent bool // 已见过首个含内容事件
+	started      bool // start event already seen
+	firstContent bool // first content-bearing event already seen
 }
 
-// NewParseState 返回一个全新的解析状态（等价于 &ParseState{}，便于外部清晰表达意图）。
+// NewParseState returns a brand-new parse state (equivalent to &ParseState{}, letting callers
+// express intent clearly).
 func NewParseState() *ParseState { return &ParseState{} }
 
-// Classifier 按某格式对每帧分类。实现是无状态的，进度全在传入的 *ParseState 上。
+// Classifier classifies each frame per a given format. Implementations are stateless; all progress
+// lives on the passed-in *ParseState.
 type Classifier interface {
 	Classify(frame Frame, state *ParseState) Classification
 }
 
-// ClassifierFor 按 model.Format 返回对应分类器；未知格式返回 nil（调用方只会传四种已知
-// 格式之一）。
+// ClassifierFor returns the matching classifier per model.Format; an unknown format returns nil
+// (callers only ever pass one of the four known formats).
 func ClassifierFor(format model.Format) Classifier {
 	switch format {
 	case model.FormatClaude:
@@ -54,7 +59,8 @@ func ClassifierFor(format model.Format) Classifier {
 	}
 }
 
-// markStart 在确认本帧是开始事件时设 IsStart——靠 state.started 保证仅首次为真。
+// markStart sets IsStart once this frame is confirmed to be the start event — state.started
+// guarantees it is true only the first time.
 func markStart(c *Classification, state *ParseState) {
 	if !state.started {
 		c.IsStart = true
@@ -62,9 +68,10 @@ func markStart(c *Classification, state *ParseState) {
 	}
 }
 
-// markContent 在确认本帧含内容时设 IsContent，并按 state 设 IsFirstContent(仅首次)。
-// 两个标记相互独立：某些格式（OpenAI Chat / Gemini）的开始帧可能同时含内容，IsStart 与
-// IsFirstContent 会落在同一帧。
+// markContent sets IsContent once this frame is confirmed to carry content, and sets IsFirstContent
+// per state (first time only). The two marks are independent: some formats' (OpenAI Chat / Gemini)
+// start frame may carry content at the same time, so IsStart and IsFirstContent land on the same
+// frame.
 func markContent(c *Classification, state *ParseState) {
 	c.IsContent = true
 	if !state.firstContent {
@@ -73,19 +80,19 @@ func markContent(c *Classification, state *ParseState) {
 	}
 }
 
-// rawUsage 把整条事件 data 转成 RawUsage。Frame.Data 是 string（不可变），交出的切片
-// 生命周期安全。
+// rawUsage turns the entire event data into RawUsage. Frame.Data is a string (immutable), so the
+// handed-out slice is lifetime-safe.
 func rawUsage(data string) RawUsage {
 	return RawUsage(data)
 }
 
-// jsonPresent 判断一段原始 JSON 是否「存在且非 null」。
+// jsonPresent reports whether a piece of raw JSON is "present and non-null".
 func jsonPresent(raw json.RawMessage) bool {
 	s := strings.TrimSpace(string(raw))
 	return s != "" && s != "null"
 }
 
-// nonEmpty 判断字符串指针非 nil 且非空。
+// nonEmpty reports whether a string pointer is non-nil and non-empty.
 func nonEmpty(s *string) bool {
 	return s != nil && *s != ""
 }

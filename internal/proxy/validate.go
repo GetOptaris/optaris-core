@@ -7,23 +7,25 @@ import (
 	"github.com/getoptaris/optaris-core/model"
 )
 
-// validateNonStream 判定非流式上游响应体是否符合「该格式的预期成功结构」判据。
-// 任一不满足返回 false（该次尝试失败、可重试 / 换上游）：
-//   - ① 合法 JSON（未截断）；
-//   - ② 顶层不是该格式的 error 信封——很多上游用 200 + {"error":{...}} 报错，必须当失败；
-//   - ③ 含该格式成功响应的关键字段：
-//     OpenAI Chat 有 choices；OpenAI Responses 有 output/status；
-//     Claude type=="message" 且有 content；Gemini 有 candidates。
+// validateNonStream decides whether a non-streaming upstream response body meets the "expected
+// success structure for that format" criteria. Returns false if any is unmet (that attempt failed,
+// retriable / switch upstream):
+//   - (1) valid JSON (not truncated);
+//   - (2) the top level is not that format's error envelope — many upstreams report errors with
+//     200 + {"error":{...}}, which must count as failure;
+//   - (3) contains the key fields of that format's success response:
+//     OpenAI Chat has choices; OpenAI Responses has output/status;
+//     Claude type=="message" and has content; Gemini has candidates.
 func validateNonStream(format model.Format, body []byte) bool {
 	if !json.Valid(body) {
-		return false // 截断 / 非法 JSON
+		return false // truncated / invalid JSON
 	}
 	var top map[string]json.RawMessage
 	if json.Unmarshal(body, &top) != nil {
-		return false // 顶层不是 JSON 对象（数组 / 标量）
+		return false // top level is not a JSON object (array / scalar)
 	}
 	if _, hasErr := top["error"]; hasErr {
-		return false // 200 + error 信封
+		return false // 200 + error envelope
 	}
 	switch format {
 	case model.FormatOpenAIChat:
@@ -39,7 +41,7 @@ func validateNonStream(format model.Format, body []byte) bool {
 	}
 }
 
-// present 判断顶层某字段存在且非 null。
+// present reports whether a top-level field exists and is non-null.
 func present(top map[string]json.RawMessage, field string) bool {
 	raw, ok := top[field]
 	if !ok {
@@ -49,7 +51,7 @@ func present(top map[string]json.RawMessage, field string) bool {
 	return len(s) > 0 && !bytes.Equal(s, []byte("null"))
 }
 
-// topType 取顶层 type 字段的字符串值（用于 Claude 判 message）。
+// topType gets the string value of the top-level type field (used to check Claude's message).
 func topType(top map[string]json.RawMessage) string {
 	raw, ok := top["type"]
 	if !ok {

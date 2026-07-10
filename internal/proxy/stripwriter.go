@@ -7,28 +7,34 @@ import (
 	"github.com/getoptaris/optaris-core/usage"
 )
 
-// usageStripWriter 包裹 http.ResponseWriter，在写给用户的 SSE 流里剥离 OpenAI Chat 因
-// stream_options.include_usage 注入而多出的 usage chunk（仅当用户原本没要 usage 时启用）。
+// usageStripWriter wraps http.ResponseWriter to strip, from the SSE stream written to the user, the
+// extra usage chunk that OpenAI Chat produces from the injected stream_options.include_usage
+// (enabled only when the user didn't ask for usage in the first place).
 //
-// 它按 SSE 事件边界（空行，兼容 \n\n 与 \r\n\r\n）切分流过的字节：完整事件**原样**透传给
-// 底层（字节级、非重新序列化 → 其余内容「数值不改、原样透传」），唯独命中的 usage-only 事件
-// 整段（连同其分隔空行）丢弃；半截事件留缓冲等后续 Write/Flush 续接。
+// It splits the bytes flowing through it at SSE event boundaries (blank line, tolerating both \n\n
+// and \r\n\r\n): a complete event passes through **verbatim** to the underlying writer (byte-level,
+// no re-serialization → all other content is "values unchanged, passed through verbatim"); only a
+// matched usage-only event is dropped whole (together with its separating blank line); a half event
+// stays buffered to be continued by a later Write/Flush.
 //
-// usage 的**提取**走的是 attempt_stream 喂给 sse.Scanner 的原始字节（未经本层），与本层的
-// **剥离**两条路径分离——故即便对用户剥掉了 usage chunk，统计仍能拿到 usage。
+// usage **extraction** works off the raw bytes attempt_stream feeds to sse.Scanner (not through
+// this layer), separate from this layer's **stripping** as two distinct paths — so even when the
+// usage chunk is stripped from the user, the stats still get the usage.
 type usageStripWriter struct {
 	http.ResponseWriter
 	flusher http.Flusher
 	buf     []byte
 }
 
-// newUsageStripWriter 包裹 w（须已确认支持 Flusher）。仅 OpenAI Chat 流式剥离场景构造。
+// newUsageStripWriter wraps w (which must already be confirmed to support Flusher). Constructed
+// only for the OpenAI Chat streaming strip case.
 func newUsageStripWriter(w http.ResponseWriter, f http.Flusher) *usageStripWriter {
 	return &usageStripWriter{ResponseWriter: w, flusher: f}
 }
 
-// Write 缓冲入参并尽可能切出完整事件转发（usage-only 事件丢弃）。返回 len(p) 以契合
-// io.Writer 语义（上游字节已被本层接管，未透传的属正常剥离而非写失败）。
+// Write buffers the argument and forwards as many complete events as it can carve out (usage-only
+// events are dropped). Returns len(p) to fit io.Writer semantics (the upstream bytes have been
+// taken over by this layer; what isn't passed through is normal stripping, not a write failure).
 func (s *usageStripWriter) Write(p []byte) (int, error) {
 	s.buf = append(s.buf, p...)
 	if err := s.drain(); err != nil {
@@ -37,15 +43,18 @@ func (s *usageStripWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Flush 转发已切出的完整事件后下刷底层（残半截事件继续留缓冲）。
+// Flush forwards the complete events already carved out, then flushes the underlying writer (any
+// half event stays buffered).
 func (s *usageStripWriter) Flush() {
 	_ = s.drain()
 	s.flusher.Flush()
 }
 
-// finish 在流结束时处理缓冲里最后一段「未以空行收尾」的事件：usage-only 则丢弃、否则原样
-// 透传（兜底：标准 OpenAI 流以 `data: [DONE]\n\n` 收尾，此时缓冲已空、本函数为 no-op）。
-// 仅应在已提交后调用（提交前不得触碰底层 writer，否则会写出隐式 200 头破坏重试）。
+// finish handles, at stream end, the last buffered event "not terminated by a blank line": drop it
+// if usage-only, otherwise pass it through verbatim (fallback: a standard OpenAI stream ends with
+// `data: [DONE]\n\n`, at which point the buffer is empty and this function is a no-op). Should only
+// be called after commit (before commit the underlying writer must not be touched, or it writes an
+// implicit 200 header and breaks retries).
 func (s *usageStripWriter) finish() {
 	if len(s.buf) > 0 {
 		if !chatEventIsUsageOnly(s.buf) {
@@ -56,7 +65,8 @@ func (s *usageStripWriter) finish() {
 	s.flusher.Flush()
 }
 
-// drain 反复从缓冲头部切出「完整事件」（以空行收尾）并转发 / 丢弃，直到不足一个完整事件。
+// drain repeatedly carves "complete events" (terminated by a blank line) off the front of the
+// buffer and forwards / drops them, until less than one complete event remains.
 func (s *usageStripWriter) drain() error {
 	for {
 		n := eventBoundary(s.buf)
@@ -66,7 +76,7 @@ func (s *usageStripWriter) drain() error {
 		ev := s.buf[:n]
 		s.buf = s.buf[n:]
 		if chatEventIsUsageOnly(ev) {
-			continue // 丢弃整段（含分隔空行）
+			continue // drop the whole segment (including the separating blank line)
 		}
 		if _, err := s.ResponseWriter.Write(ev); err != nil {
 			return err
@@ -74,29 +84,31 @@ func (s *usageStripWriter) drain() error {
 	}
 }
 
-// eventBoundary 返回 buf 中第一个完整 SSE 事件的结束位置（即首个空行之后的下标）；不足一个
-// 完整事件 → -1。一个事件 = 若干字段行 + 一个空行。兼容 \n 与 \r\n 行尾。
+// eventBoundary returns the end position of the first complete SSE event in buf (i.e. the index
+// just after the first blank line); less than one complete event → -1. One event = some field
+// lines + one blank line. Tolerates \n and \r\n line endings.
 func eventBoundary(buf []byte) int {
 	i := 0
 	for {
 		j := bytes.IndexByte(buf[i:], '\n')
 		if j < 0 {
-			return -1 // 无完整行 → 无完整事件
+			return -1 // no complete line → no complete event
 		}
 		lineEnd := i + j
 		line := buf[i:lineEnd]
 		if len(line) > 0 && line[len(line)-1] == '\r' {
 			line = line[:len(line)-1]
 		}
-		i = lineEnd + 1 // 跨过 '\n'
+		i = lineEnd + 1 // step past '\n'
 		if len(line) == 0 {
-			return i // 空行：事件到此（含空行）结束
+			return i // blank line: the event ends here (including the blank line)
 		}
 	}
 }
 
-// chatEventIsUsageOnly 抽出一段 SSE 事件原始字节里的 data 负载（多行 data 以 \n 连接），
-// 判定它是否「应剥离的 OpenAI Chat usage chunk」。
+// chatEventIsUsageOnly extracts the data payload from a segment of raw SSE event bytes (multi-line
+// data joined with \n), and decides whether it is "an OpenAI Chat usage chunk that should be
+// stripped".
 func chatEventIsUsageOnly(ev []byte) bool {
 	var data [][]byte
 	for _, raw := range bytes.Split(ev, []byte("\n")) {

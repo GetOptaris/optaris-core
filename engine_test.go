@@ -29,10 +29,10 @@ func TestSnapshotRoundTrip(t *testing.T) {
 		byID[ch.ID] = ch
 	}
 	if byID["ch1"].BaseURL != "http://a" || byID["ch2"].Enabled {
-		t.Fatalf("snapshot channels 内容不符：%+v", got.Channels)
+		t.Fatalf("snapshot channels content mismatch: %+v", got.Channels)
 	}
 	if got.Settings.DefaultRetryN != settings.Default().DefaultRetryN {
-		t.Fatal("snapshot settings 不符")
+		t.Fatal("snapshot settings mismatch")
 	}
 }
 
@@ -48,17 +48,17 @@ func TestLoadConfigReplacesSnapshot(t *testing.T) {
 	})
 	got := eng.Snapshot()
 	if len(got.Channels) != 1 || got.Channels[0].ID != "chX" {
-		t.Fatalf("LoadConfig 后 channels=%+v", got.Channels)
+		t.Fatalf("channels after LoadConfig=%+v", got.Channels)
 	}
 	if len(got.Groups) != 1 || got.Groups[0].ID != "g2" {
-		t.Fatalf("LoadConfig 后 groups=%+v", got.Groups)
+		t.Fatalf("groups after LoadConfig=%+v", got.Groups)
 	}
 }
 
 func TestWithRouteRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	if _, ok := optaris.RouteFrom(ctx); ok {
-		t.Fatal("空 ctx 不该有 RouteContext")
+		t.Fatal("empty ctx should not carry a RouteContext")
 	}
 	rc := optaris.RouteContext{GroupID: "g1", RequestID: "r1", SessionID: "s1"}
 	got, ok := optaris.RouteFrom(optaris.WithRoute(ctx, rc))

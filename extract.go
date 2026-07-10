@@ -9,18 +9,20 @@ import (
 	"github.com/getoptaris/optaris-core/model"
 )
 
-// errGeminiUnsupportedMethod 表示 Gemini path 的 method 段不是 generateContent /
-// streamGenerateContent（含切不出冒号）。serve 据此回 404 + Gemini NOT_FOUND 信封。
-var errGeminiUnsupportedMethod = errors.New("optaris: 不支持的 Gemini method")
+// errGeminiUnsupportedMethod means the method segment of the Gemini path is not generateContent /
+// streamGenerateContent (including when no colon can be split out). serve uses it to return a 404 +
+// Gemini NOT_FOUND envelope.
+var errGeminiUnsupportedMethod = errors.New("optaris: unsupported Gemini method")
 
-// extract 从请求里提取请求 model 与是否流式。按格式分派：
-//   - OpenAI Chat / Responses / Claude：从已缓冲的 body 解析 model 与 stream（best-effort，
-//     坏 JSON 留空 model，后续路由以「无候选」400 收口）。
-//   - Gemini：model 来自 path 段、流式由 method 名判定，**不依赖 body**；method 非法返回
-//     errGeminiUnsupportedMethod。
+// extract pulls the request model and streaming flag out of the request. Dispatched by format:
+//   - OpenAI Chat / Responses / Claude: parse model and stream from the buffered body (best-effort;
+//     bad JSON leaves model empty, and later routing closes it out with a "no candidates" 400).
+//   - Gemini: model comes from the path segment and streaming is decided by the method name, **not
+//     the body**; an invalid method returns errGeminiUnsupportedMethod.
 //
-// 注意：引擎不提取「用户凭证」——鉴权是使用方的事。入站鉴权头由 proxy 直接从原始请求读取
-// 决定透传位置（见 internal/proxy/request.go），无需在此提取。
+// Note: the engine does not extract "user credentials" — auth is the consumer's concern. The
+// inbound auth header is read directly from the original request by the proxy to decide its
+// passthrough position (see internal/proxy/request.go), so it need not be extracted here.
 func extract(r *http.Request, format model.Format, body []byte) (modelName string, stream bool, err error) {
 	if format == model.FormatGemini {
 		return extractGemini(r)
@@ -29,9 +31,10 @@ func extract(r *http.Request, format model.Format, body []byte) (modelName strin
 	return modelName, stream, nil
 }
 
-// extractGemini 从 Gemini 的 path 切出 model 与 method。为不绑定使用方的路由挂载方式，
-// 优先读 ServeMux 通配 {modelAndMethod}，取不到则回落到从 URL.Path 的 /models/ 之后解析
-// （Go 1.22 ServeMux 的 {x} 只能匹配整段，无法在段内匹配冒号，故用 strings.Cut 切）。
+// extractGemini cuts model and method out of the Gemini path. To avoid binding to the consumer's
+// route mounting style, it prefers reading the ServeMux wildcard {modelAndMethod}, falling back to
+// parsing after /models/ in URL.Path when unavailable (Go 1.22 ServeMux's {x} only matches a whole
+// segment and cannot match a colon within a segment, so strings.Cut is used to split).
 func extractGemini(r *http.Request) (modelName string, stream bool, err error) {
 	mm := r.PathValue("modelAndMethod")
 	if mm == "" {
@@ -46,27 +49,29 @@ func extractGemini(r *http.Request) (modelName string, stream bool, err error) {
 	return m, method == "streamGenerateContent", nil
 }
 
-// parseBodyModelStream 从前三种格式的 JSON body 里 best-effort 解析 model 与 stream。
+// parseBodyModelStream best-effort parses model and stream from the JSON body of the first three
+// formats.
 func parseBodyModelStream(body []byte) (modelName string, stream bool) {
 	var b struct {
 		Model  string `json:"model"`
 		Stream bool   `json:"stream"`
 	}
-	_ = json.Unmarshal(body, &b) // 坏 JSON 容忍：留空 model → 后续路由报无候选
+	_ = json.Unmarshal(body, &b) // tolerate bad JSON: leaves model empty → later routing reports no candidates
 	return b.Model, b.Stream
 }
 
-// extractSession 是引擎内置的按格式提取会话标识（仅用于会话亲和：命中上游 prompt cache
-// 省钱）。取不到返回 ""，调用方据此判定「不启用亲和」，路由行为完全不变。按格式分派——两个
-// 客户端的 session 标识不在同一处：
-//   - OpenAI Chat / Responses（Codex CLI）：HTTP header session_id（社区在推改名 session-id，
-//     两种都试）。
-//   - Claude Messages（Claude Code）：body 内 metadata.user_id（由 session_id 等哈希派生，
-//     同会话稳定、跨会话变化）。
-//   - Gemini / 其它：无 session 概念，返回 ""。
+// extractSession is the engine's built-in per-format extraction of the session identifier (used
+// only for session affinity: hitting the upstream prompt cache to save money). Returns "" when
+// unavailable, from which the caller determines "affinity not enabled" and routing is unchanged.
+// Dispatched by format — the two clients differ in where the session id lives:
+//   - OpenAI Chat / Responses (Codex CLI): HTTP header session_id (the community is pushing to
+//     rename it to session-id, so try both).
+//   - Claude Messages (Claude Code): metadata.user_id in the body (derived by hashing session_id
+//     etc.; stable within a session, changes across sessions).
+//   - Gemini / others: no session concept, returns "".
 //
-// ⚠️ 字段名有版本漂移风险（依赖客户端版本）；若漂移，使用方可用 Hooks.ExtractSession 覆盖
-// 而无需 fork 引擎。
+// ⚠️ Field names risk version drift (depending on the client version); if they drift, the consumer
+// can override via Hooks.ExtractSession without forking the engine.
 func extractSession(r *http.Request, format model.Format, body []byte) string {
 	switch format {
 	case model.FormatOpenAIChat, model.FormatOpenAIResponses:
@@ -81,7 +86,8 @@ func extractSession(r *http.Request, format model.Format, body []byte) string {
 	}
 }
 
-// parseClaudeSession best-effort 解析 Claude body 的 metadata.user_id（坏 JSON / 缺字段容忍返回空）。
+// parseClaudeSession best-effort parses metadata.user_id from the Claude body (tolerates bad JSON /
+// missing fields by returning empty).
 func parseClaudeSession(body []byte) string {
 	var b struct {
 		Metadata struct {

@@ -1,8 +1,11 @@
-// Package router 是路由的决策逻辑：从分组里筛出候选渠道（Candidates）、按四指标比值
-// 归一化加权打分（Score）、在 ε 阈值内随机选最优（Select）。全部为纯函数，依赖经参数
-// 注入（配置快照、动态指标来源、冷却谓词、随机源），不接代理、可用构造样本独立验收。
+// Package router holds the routing decision logic: filter candidate channels out of a
+// group (Candidates), score them with a 4-metric ratio-normalized weighted score (Score),
+// and randomly pick the best within an ε threshold (Select). All pure functions, with
+// dependencies injected via parameters (config snapshot, dynamic metrics source, cooldown
+// predicate, random source); no proxying, verifiable in isolation with constructed samples.
 //
-// 动态指标的统计窗口与冷却状态在 internal/stats。典型调用链（入口装配时）：
+// The stats window and cooldown state for dynamic metrics live in internal/stats. Typical
+// call chain (during entry-point assembly):
 //
 //	cands := router.Candidates(snap, groupID, model, cooldown.Cooled)
 //	scored := router.Score(cands, model, window, settings.Weights, stream)
@@ -16,17 +19,22 @@ import (
 	"github.com/getoptaris/optaris-core/model"
 )
 
-// ErrNoCandidates 表示没有任何可用候选渠道（分组不存在 / 空分组 / 候选全被筛除）。
-// 供入口据此向客户端报「空分组 / 无候选」。
-var ErrNoCandidates = errors.New("router: 无可用候选渠道")
+// ErrNoCandidates means there is no usable candidate channel (group missing / empty group /
+// all candidates filtered out). Lets the entry point report "empty group / no candidates"
+// back to the client.
+var ErrNoCandidates = errors.New("router: no usable candidate channel")
 
-// Candidates 从快照中筛出分组内的候选渠道：支持所请求 model（精确字符串匹配）、未手动停用、
-// 未冷却。**不按请求格式筛选**——格式不是渠道配置项，请求该走哪种格式由 model + 上游能力
-// 决定，错配视为用户配置问题（会在转发时失败并触发换上游）。按分组的 ChannelIDs 顺序返回
-// （稳定有序，便于上层与测试断言）。分组不存在或无候选时返回 nil。
+// Candidates filters the candidate channels within a group out of the snapshot: those that
+// support the requested model (exact string match), are not manually disabled, and are not
+// cooled down. **Does not filter by request format** — format is not a channel config field;
+// which format a request should take is determined by the model + upstream capability, and a
+// mismatch is treated as a user config problem (it fails on forwarding and triggers an upstream
+// switch). Returned in the group's ChannelIDs order (stable, so upper layers and tests can
+// assert on it). Returns nil when the group is missing or has no candidates.
 //
-// cooled 是「该 (渠道, 模型) 是否冷却中」的谓词（生产传 stats.Cooldown.Cooled，测试传
-// 桩），以依赖反转避免 router 耦合冷却组件的具体类型。
+// cooled is the predicate for "is this (channel, model) cooling down" (production passes
+// stats.Cooldown.Cooled, tests pass a stub), inverting the dependency so router does not couple
+// to the concrete type of the cooldown component.
 func Candidates(snap *cache.Snapshot, groupID, modelName string, cooled func(channelID, model string) bool) []*model.Channel {
 	g, ok := snap.Group(groupID)
 	if !ok {
@@ -52,9 +60,10 @@ func Candidates(snap *cache.Snapshot, groupID, modelName string, cooled func(cha
 	return out
 }
 
-// Select 取最高分；与最高分之差 < eps 的候选视为并列，在它们之间用 pick 随机选一个。
-// pick(n) 须返回 [0,n) 内的索引（生产传 math/rand/v2 的 rand.IntN，测试传桩）；并列集
-// 只有一个时直接返回、不调用 pick（确定性）。空候选返回 ErrNoCandidates。
+// Select takes the highest score; candidates whose gap from the top is < eps count as tied, and
+// pick randomly chooses one among them. pick(n) must return an index in [0,n) (production passes
+// math/rand/v2's rand.IntN, tests pass a stub); when the tied set has only one, it returns
+// directly without calling pick (deterministic). Empty candidates returns ErrNoCandidates.
 func Select(scores []Scored, eps float64, pick func(n int) int) (*model.Channel, error) {
 	if len(scores) == 0 {
 		return nil, ErrNoCandidates
@@ -67,7 +76,7 @@ func Select(scores []Scored, eps float64, pick func(n int) int) (*model.Channel,
 	}
 	tied := make([]*model.Channel, 0, len(scores))
 	for _, s := range scores {
-		if best-s.Score < eps { // 严格小于 eps；best 自身差为 0，恒入选
+		if best-s.Score < eps { // strictly less than eps; best's own gap is 0, always selected
 			tied = append(tied, s.Channel)
 		}
 	}
@@ -77,7 +86,7 @@ func Select(scores []Scored, eps float64, pick func(n int) int) (*model.Channel,
 	return tied[pick(len(tied))], nil
 }
 
-// supportsModel 报告渠道是否支持该模型（精确字符串匹配）。
+// supportsModel reports whether the channel supports the model (exact string match).
 func supportsModel(ch *model.Channel, m string) bool {
 	for _, x := range ch.Models {
 		if x == m {

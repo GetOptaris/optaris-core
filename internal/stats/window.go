@@ -5,52 +5,61 @@ import (
 	"time"
 )
 
-// defaultNumBuckets 是滑动窗口默认的分桶数。窗口 10m / 60 桶 = 每桶 10s。
-// 桶数越多、过期粒度越细，但每次读取聚合 O(numBuckets)。
+// defaultNumBuckets is the sliding window's default bucket count. Window 10m / 60 buckets = 10s per
+// bucket. More buckets means finer expiry granularity, but each read aggregates O(numBuckets).
 const defaultNumBuckets = 60
 
-// defaultWindow 是窗口总时长的回落默认（对齐 settings.Default().StatsWindow）。当传入
-// window ≤ 0、或小到「window/桶数」整数截断为 0 时用它兜底——否则桶宽为 0 会让 epochOf
-// 的整数除法 panic。defaultWindow/defaultNumBuckets 是编译期常量、恒 > 0（= 10s）。
+// defaultWindow is the fallback default for the window's total duration (aligned with
+// settings.Default().StatsWindow). It backstops when the passed-in window ≤ 0, or is so small that
+// "window/buckets" truncates to 0 as an integer — otherwise a bucket width of 0 makes epochOf's
+// integer division panic. defaultWindow/defaultNumBuckets is a compile-time constant, always > 0 (=
+// 10s).
 const defaultWindow = 10 * time.Minute
 
-// bucket 是一个时间分桶内、某 (渠道, 模型) 的累计量。
+// bucket is the accumulated total of a given (channel, model) within one time bucket.
 //
-// epoch 标识本桶当前归属的时间片（= 样本时刻 / bucketWidth）；环形数组里同一槽位会被
-// 不同 epoch 复用，故每次写入先比对 epoch：不符即视为「上一轮的陈旧数据」，整桶清零
-// 重置成当前 epoch（惰性淘汰，无需后台 GC）。读取时只聚合 epoch 落在窗口内的桶。
+// epoch identifies the time slice this bucket currently belongs to (= sample instant /
+// bucketWidth); the same slot in the ring array is reused by different epochs, so every write first
+// compares epoch: a mismatch is treated as "stale data from the previous round", and the whole
+// bucket is zeroed and reset to the current epoch (lazy eviction, no background GC needed). Reads
+// only aggregate buckets whose epoch falls within the window.
 type bucket struct {
 	epoch     int64
-	attempts  int64   // 成功率分母：窗口内全部尝试（含重试、含提交线前失败）
-	successes int64   // 成功率分子：通过提交线并完整正常结束的尝试
-	ftSumMs   int64   // 首 token 样本之和（ms）
-	ftCount   int64   // 首 token 样本数（仅流式且有首 token）
-	spdSumTPS float64 // 速度样本（tokens/秒）之和
-	spdCount  int64   // 速度样本数（仅流式、有 usage、分母 > 0）
+	attempts  int64   // success-rate denominator: all attempts within the window (including retries and pre-commit-line failures)
+	successes int64   // success-rate numerator: attempts that passed the commit line and finished completely and normally
+	ftSumMs   int64   // sum of first-token samples (ms)
+	ftCount   int64   // count of first-token samples (streaming only and with a first token)
+	spdSumTPS float64 // sum of speed samples (tokens/second)
+	spdCount  int64   // count of speed samples (streaming only, with usage, denominator > 0)
 }
 
-// Window 是按 (渠道, 模型) 维护的时间分桶滑动窗口统计。并发安全。
+// Window is time-bucketed sliding-window statistics maintained per (channel, model).
+// Concurrency-safe.
 //
-// 并发模型：每次 Record 只改一个桶、Metrics 只读一个 key 的环形数组，临界区极短，用
-// 单个 sync.Mutex 足够（不套用 cache 的 atomic.Pointer 整体替换——那适合偶发整体重载，
-// 不适合这里的高频按 key 单点写）。
+// Concurrency model: each Record modifies only one bucket, and Metrics reads only one key's ring
+// array, so critical sections are extremely short, and a single sync.Mutex suffices (it does not
+// adopt cache's atomic.Pointer whole-snapshot swap — that suits occasional whole-snapshot reloads,
+// not the high-frequency per-key single-point writes here).
 //
-// 计时基准用注入的 clock（func() time.Time），以便测试用假时钟精确控制时间推进、验证
-// 样本过期；生产传 time.Now。
+// The timing basis uses the injected clock (func() time.Time), so tests can use a fake clock to
+// precisely control time advancement and verify sample expiry; production passes time.Now.
 type Window struct {
 	mu          sync.Mutex
-	buckets     map[key][]bucket // 每个 (渠道,模型) 一条长 numBuckets 的环形数组
+	buckets     map[key][]bucket // one ring array of length numBuckets per (channel,model)
 	numBuckets  int
 	bucketWidth time.Duration
 	clock       func() time.Time
 }
 
-// NewWindow 构造滑动窗口。window 为窗口总时长（如 10m），numBuckets ≤ 0 时取默认 60；
-// 桶宽 = window / numBuckets。clock 为 nil 时取 time.Now。
+// NewWindow constructs the sliding window. window is the total window duration (e.g. 10m); when
+// numBuckets ≤ 0 it uses the default 60; bucket width = window / numBuckets. When clock is nil it
+// uses time.Now.
 //
-// window ≤ 0、或小到桶宽整数截断为 0 时，整体回落默认窗口（10m/60）：否则桶宽为 0、
-// epochOf 的整数除法会 panic。生产里 window 取自可被 PATCH 的 settings.StatsWindow，
-// 该处暂未校验下界，故防御放在这里、让 stats 对任何配置都自洽。
+// When window ≤ 0, or is so small that the bucket width truncates to 0 as an integer, it falls back
+// entirely to the default window (10m/60): otherwise the bucket width is 0 and epochOf's integer
+// division panics. In production, window is taken from the PATCH-able settings.StatsWindow, which
+// does not yet validate a lower bound, so the defense sits here to keep stats self-consistent for
+// any config.
 func NewWindow(window time.Duration, numBuckets int, clock func() time.Time) *Window {
 	if numBuckets <= 0 {
 		numBuckets = defaultNumBuckets
@@ -61,7 +70,7 @@ func NewWindow(window time.Duration, numBuckets int, clock func() time.Time) *Wi
 	bucketWidth := window / time.Duration(numBuckets)
 	if bucketWidth <= 0 {
 		numBuckets = defaultNumBuckets
-		bucketWidth = defaultWindow / defaultNumBuckets // 恒 > 0，且窗口语义自洽
+		bucketWidth = defaultWindow / defaultNumBuckets // always > 0, and window semantics stay self-consistent
 	}
 	return &Window{
 		buckets:     make(map[key][]bucket),
@@ -71,12 +80,12 @@ func NewWindow(window time.Duration, numBuckets int, clock func() time.Time) *Wi
 	}
 }
 
-// epochOf 把时刻映射成时间片序号（= t / bucketWidth）。
+// epochOf maps an instant to a time-slice index (= t / bucketWidth).
 func (w *Window) epochOf(t time.Time) int64 {
 	return t.UnixNano() / int64(w.bucketWidth)
 }
 
-// Record 喂入一次尝试的样本（代理在每次尝试结束后调用）。
+// Record feeds in the sample of one attempt (called by the proxy after each attempt ends).
 func (w *Window) Record(channelID, model string, s Sample) {
 	ep := w.epochOf(w.clock())
 
@@ -91,7 +100,7 @@ func (w *Window) Record(channelID, model string, s Sample) {
 	}
 	idx := int(ep % int64(w.numBuckets))
 	if ring[idx].epoch != ep {
-		ring[idx] = bucket{epoch: ep} // 槽位被新时间片复用，清掉上一轮陈旧累计
+		ring[idx] = bucket{epoch: ep} // the slot is reused by a new time slice; clear the previous round's stale accumulation
 	}
 	b := &ring[idx]
 
@@ -99,20 +108,22 @@ func (w *Window) Record(channelID, model string, s Sample) {
 	if s.Success {
 		b.successes++
 	}
-	// 首 token：仅流式且拿到首 token 样本。
+	// first token: streaming only and a first-token sample was obtained.
 	if s.Stream && s.FirstTokenMs != nil {
 		b.ftSumMs += *s.FirstTokenMs
 		b.ftCount++
 	}
-	// 速度：仅流式、有 usage（OutputTokens）、且分母 DurationMs > 0（首末同帧时为 0，跳过）。
+	// speed: streaming only, with usage (OutputTokens), and denominator DurationMs > 0 (0 when first
+	// and last are in the same frame, skipped).
 	if s.Stream && s.OutputTokens != nil && s.DurationMs != nil && *s.DurationMs > 0 {
 		b.spdSumTPS += float64(*s.OutputTokens) / (float64(*s.DurationMs) / 1000.0)
 		b.spdCount++
 	}
 }
 
-// Metrics 聚合某 (渠道, 模型) 当前窗口内的指标。窗口内无任何样本（冷启动 / 样本全过期）
-// 时返回零值（三个 HasXxx 均为 false），由 router 按「最优」处理。
+// Metrics aggregates the metrics of a given (channel, model) within the current window. When there
+// is no sample within the window (cold start / all samples expired) it returns the zero value (all
+// three HasXxx are false), handled by router as "optimal".
 func (w *Window) Metrics(channelID, model string) Metrics {
 	cur := w.epochOf(w.clock())
 	lo := cur - int64(w.numBuckets) + 1
@@ -129,7 +140,7 @@ func (w *Window) Metrics(channelID, model string) Metrics {
 	var spdSum float64
 	for i := range ring {
 		b := &ring[i]
-		if b.epoch < lo || b.epoch > cur { // 窗口外（含从未写过的零值桶 epoch=0）跳过
+		if b.epoch < lo || b.epoch > cur { // outside the window (including never-written zero-value buckets with epoch=0), skip
 			continue
 		}
 		attempts += b.attempts
