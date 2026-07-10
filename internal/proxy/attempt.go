@@ -12,79 +12,79 @@ import (
 	"github.com/getoptaris/optaris-core/usage"
 )
 
-// 失败分类：喂 AttemptRecord.FailureClass / 请求事件。空串表示成功。
+// Failure classification: feeds AttemptRecord.FailureClass / request events. An empty string means success.
 const (
-	failTransport         = "transport"          // 发请求 / 连接失败
-	failStatus            = "status"             // 响应码非 200
-	failNoStart           = "no_start"           // 首个非 ping 事件非开始事件 / 流结束仍无开始事件
-	failT1Timeout         = "t1_timeout"         // 流式提交前等开始事件超 T1
-	failNonStreamTO       = "non_stream_timeout" // 非流式等完整响应超时
-	failOversize          = "oversize"           // 非流式响应体超上限
-	failPreCommitOversize = "precommit_oversize" // 流式提交前缓冲超上限（迟迟未发开始事件、数据过大）
-	failBadBody           = "bad_body"           // 非流式 body 解析 / 校验失败
-	failStreamBroken      = "stream_broken"      // 提交后中途断 / 漏结束事件 / T2 空闲
-	failNoFlusher         = "no_flusher"         // ResponseWriter 不支持 http.Flusher
+	failTransport         = "transport"          // sending the request / connection failed
+	failStatus            = "status"             // response status not 200
+	failNoStart           = "no_start"           // first non-ping event is not a start event / stream ended still without a start event
+	failT1Timeout         = "t1_timeout"         // streaming, pre-commit: waiting for the start event exceeded T1
+	failNonStreamTO       = "non_stream_timeout" // non-streaming: timed out waiting for the full response
+	failOversize          = "oversize"           // non-streaming response body exceeds the limit
+	failPreCommitOversize = "precommit_oversize" // streaming pre-commit buffer exceeds the limit (start event never sent, data too large)
+	failBadBody           = "bad_body"           // non-streaming body parse / validation failed
+	failStreamBroken      = "stream_broken"      // post-commit mid-stream break / missing end event / T2 idle
+	failNoFlusher         = "no_flusher"         // ResponseWriter does not support http.Flusher
 )
 
-// rawErrLimit 是原始错误文本截断上限（2KB，避免事件库膨胀）。
+// rawErrLimit is the truncation limit for raw error text (2KB, to avoid bloating the event store).
 const rawErrLimit = 2 << 10
 
-// Input 是一次尝试所需的全部输入。
+// Input is the full set of inputs required for a single attempt.
 type Input struct {
-	Channel  *model.Channel    // 选中的上游渠道（BaseURL / APIKey）
-	Format   model.Format      // 用户所用格式
-	Stream   bool              // 是否流式
-	Model    string            // 转发上游的 model（原样，喂统计用）
-	Body     []byte            // 缓冲的请求体（可重放）
-	Original *http.Request     // 原始用户请求：path / query / headers 来源
-	Settings settings.Settings // T1/T2/非流式超时 + 响应体上限快照
-	Window   *stats.Window     // 喂样本
-	Capture  bool              // 是否抓包：开启才采集请求/响应头体（关闭则热路径零额外开销）
-	ReqID    string            // 本次请求 ID（rc.ReqID）：成功响应回写 X-Optaris-Request-Id 头
+	Channel  *model.Channel    // the selected upstream channel (BaseURL / APIKey)
+	Format   model.Format      // the format used by the user
+	Stream   bool              // whether streaming
+	Model    string            // the model forwarded upstream (verbatim, fed to stats)
+	Body     []byte            // buffered request body (replayable)
+	Original *http.Request     // the original user request: source of path / query / headers
+	Settings settings.Settings // T1/T2/non-streaming timeout + response body limit snapshot
+	Window   *stats.Window     // feeds samples
+	Capture  bool              // whether to capture: only when enabled are request/response headers and bodies collected (disabled = zero extra cost on the hot path)
+	ReqID    string            // this request's ID (rc.ReqID): written back as the X-Optaris-Request-Id header on a successful response
 
-	// OnCommitted 在该尝试过提交线（写出 200、锁定上游）时被同步调用一次。仅流式、可空。
-	// 供上层把「提交」这一埋在 proxy 内部的瞬时点实时冒成观测事件。
+	// OnCommitted is called synchronously once when this attempt crosses the commit line (writes out 200, locks in the upstream). Streaming only, may be nil.
+	// It lets the upper layer surface "commit" — an instant point buried inside proxy — as a real-time observability event.
 	OnCommitted func()
-	// OnFirstToken 在流式收到首个内容 token 时被同步调用一次（ms = 尝试开始到首 token 毫秒）。
-	// 仅流式、可空。
+	// OnFirstToken is called synchronously once when the first content token arrives in streaming (ms = milliseconds from attempt start to first token).
+	// Streaming only, may be nil.
 	OnFirstToken func(ms int64)
 }
 
-// AttemptResult 是一次单上游尝试的结果，供失败转移编排、usage / 输出速度提取、记事件。
+// AttemptResult is the result of a single-upstream attempt, used by failover orchestration, usage / output-speed extraction, and event recording.
 type AttemptResult struct {
-	Committed      bool              // 是否过提交线（流式收到开始事件；非流式恒 false）
-	Success        bool              // 通过提交线并完整正常结束
-	ClientCanceled bool              // 因用户断连导致（不计上游失败、不写冷却、不喂样本）
-	FailClass      string            // 失败分类（成功为空）
-	RawErr         string            // 原始错误文本，截断 ≤2KB
-	FirstTokenMs   *int64            // 首 token 计时(ms)，仅流式且已收到首内容事件
-	FirstContentAt time.Time         // 首个含内容事件到达时刻（算输出速度）
-	LastContentAt  time.Time         // 末个含内容事件到达时刻（算输出速度）
-	Usage          *usage.Normalized // 归一化 usage（仅成功时填）：补输出速度样本 / 写事件
-	Capture        *AttemptCapture   // 抓包数据（仅 in.Capture 开启时非 nil）：B 请求 + C 响应原始头体
-	StrippedUsage  bool              // 是否剥离了为统计注入的 usage chunk（D 标记：最终响应体比上游响应少 usage chunk）
+	Committed      bool              // whether the commit line was crossed (streaming received a start event; always false for non-streaming)
+	Success        bool              // crossed the commit line and finished fully and normally
+	ClientCanceled bool              // caused by the user disconnecting (not counted as an upstream failure, no cooldown, no sample fed)
+	FailClass      string            // failure classification (empty on success)
+	RawErr         string            // raw error text, truncated to ≤2KB
+	FirstTokenMs   *int64            // first-token timing (ms), streaming only and only once the first content event is received
+	FirstContentAt time.Time         // arrival time of the first content-bearing event (for computing output speed)
+	LastContentAt  time.Time         // arrival time of the last content-bearing event (for computing output speed)
+	Usage          *usage.Normalized // normalized usage (filled only on success): supplies the output-speed sample / writes events
+	Capture        *AttemptCapture   // capture data (non-nil only when in.Capture is enabled): B request + C response raw headers/body
+	StrippedUsage  bool              // whether the usage chunk injected for stats was stripped (marker D: the final response body has one fewer usage chunk than the upstream response)
 }
 
-// AttemptCapture 是一次尝试的抓包原始数据（仅 in.Capture 开启时非 nil）：B（发给上游的请求
-// 头体）+ C（上游响应头体）。头是**原始未打码**的（含上游真实 key）——打码由 aiapi 出口统一做，
-// proxy 只负责采集。RespBody 取自上游原始字节（未经 usageStripWriter 剥离），正是 C 所需。
+// AttemptCapture is the raw capture data of a single attempt (non-nil only when in.Capture is enabled): B (the request
+// headers/body sent upstream) + C (the upstream response headers/body). Headers are **raw and unredacted** (they contain the upstream's real key) — redaction is done uniformly at the aiapi egress,
+// proxy is only responsible for collecting. RespBody is taken from the upstream's raw bytes (before usageStripWriter strips anything), which is exactly what C needs.
 type AttemptCapture struct {
-	UpstreamURL       string      // 实际请求的上游 URL（含 query；key 未打码）
-	ReqHeaders        http.Header // 发给上游的请求头（原始，含改写后的鉴权位）
-	ReqBody           []byte      // 发给上游的请求体（转发用 body）
-	RespStatus        int         // 上游响应状态码（0 表示未拿到响应，如连接失败）
-	RespHeaders       http.Header // 上游响应头
-	RespBody          []byte      // 上游响应体（完整，含失败响应；流式提交后超上限会截断）
-	RespBodyTruncated bool        // RespBody 是否因超 MaxResponseBodyBytes 被截断
+	UpstreamURL       string      // the actual upstream URL requested (with query; key unredacted)
+	ReqHeaders        http.Header // request headers sent upstream (raw, with the rewritten auth field)
+	ReqBody           []byte      // request body sent upstream (the forwarding body)
+	RespStatus        int         // upstream response status code (0 means no response was obtained, e.g. a connection failure)
+	RespHeaders       http.Header // upstream response headers
+	RespBody          []byte      // upstream response body (complete, including failure responses; truncated if it exceeds the limit after a streaming commit)
+	RespBodyTruncated bool        // whether RespBody was truncated for exceeding MaxResponseBodyBytes
 }
 
-// Attempt 执行对单个上游的一次直通尝试。流式走「缓冲到开始事件(T1)→提交→边收边刷(T2,过滤
-// ping)→收结束事件正常结束」；非流式走「等完整 body(响应超时,LimitReader 限上限)→解析校验」。
-// 提交后中途失败时在已提交的流上写出格式内错误并断开。尝试结束自行喂一条统计样本
-// （客户端断连除外）。
+// Attempt performs a single pure-forwarding attempt against one upstream. Streaming follows "buffer until the start event (T1) → commit → receive-and-flush (T2, filtering
+// pings) → normal finish on the end event"; non-streaming follows "wait for the full body (response timeout, LimitReader caps the size) → parse and validate".
+// On a mid-stream failure after commit, a format-specific in-stream error is written on the already-committed stream and it is terminated. When the attempt ends it feeds one stats sample on its own
+// (except on client disconnect).
 //
-// ctx 应为用户请求的 r.Context()：客户端断连时它被取消，对上游的请求随之取消、连接释放，
-// 不再空烧 token；据 ctx.Err() 区分「用户主动断连」与「上游失败」。
+// ctx should be the user request's r.Context(): when the client disconnects it is canceled, the upstream request is canceled with it and the connection is released,
+// so no more tokens are burned for nothing; ctx.Err() distinguishes "user actively disconnected" from "upstream failure".
 func Attempt(ctx context.Context, w http.ResponseWriter, in Input) AttemptResult {
 	var res AttemptResult
 	if in.Stream {
@@ -96,10 +96,10 @@ func Attempt(ctx context.Context, w http.ResponseWriter, in Input) AttemptResult
 	return res
 }
 
-// recordSample 把本次尝试喂入统计窗口。客户端断连不计入（不喂样本、不写冷却）。
-// 成功率 + 首 token 总是喂；输出速度样本仅在「流式 + 有 usage 且 output>0 + 首末内容事件
-// 时间差>0」时补 OutputTokens/DurationMs。非流式 / 缺 usage / 时间差≤0 不补——
-// Window.Record 内部对速度项亦有同样守卫，这里提前判定避免无意义取地址。
+// recordSample feeds this attempt into the stats window. Client disconnects are not counted (no sample, no cooldown).
+// Success rate + first token are always fed; the output-speed sample supplies OutputTokens/DurationMs only when "streaming + has usage and output>0 + the time gap
+// between the first and last content events >0". Non-streaming / missing usage / gap≤0 supplies nothing —
+// Window.Record has the same guard internally on the speed terms; checking it early here avoids pointlessly taking addresses.
 func recordSample(in Input, res AttemptResult) {
 	if res.ClientCanceled {
 		return
@@ -119,13 +119,13 @@ func recordSample(in Input, res AttemptResult) {
 	in.Window.Record(in.Channel.ID, in.Model, s)
 }
 
-// readErrSnippet 读取（非 200 等）响应体前 ≤2KB 当原始错误文本。
+// readErrSnippet reads the first ≤2KB of a (non-200, etc.) response body as raw error text.
 func readErrSnippet(body io.Reader) string {
 	b, _ := io.ReadAll(io.LimitReader(body, rawErrLimit))
 	return string(b)
 }
 
-// trunc 把字符串截断到 ≤2KB。
+// trunc truncates a string to ≤2KB.
 func trunc(s string) string {
 	if len(s) > rawErrLimit {
 		return s[:rawErrLimit]
@@ -133,7 +133,7 @@ func trunc(s string) string {
 	return s
 }
 
-// snippet 把字节切片截断到 ≤2KB 字符串。
+// snippet truncates a byte slice to a ≤2KB string.
 func snippet(b []byte) string {
 	if len(b) > rawErrLimit {
 		b = b[:rawErrLimit]
@@ -141,7 +141,7 @@ func snippet(b []byte) string {
 	return string(b)
 }
 
-// resetTimer 安全重置一个可能已触发的计时器：先 Stop，若已触发则把陈旧值从通道排空，再 Reset。
+// resetTimer safely resets a timer that may have already fired: Stop first, drain the stale value from the channel if it already fired, then Reset.
 func resetTimer(t *time.Timer, d time.Duration) {
 	if !t.Stop() {
 		select {

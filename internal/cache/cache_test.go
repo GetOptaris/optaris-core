@@ -8,12 +8,12 @@ import (
 
 func TestReplaceAndAccessors(t *testing.T) {
 	c := New()
-	// 空快照占位：Current 不返回 nil，查不到任何东西。
+	// Empty snapshot placeholder: Current does not return nil, and finds nothing.
 	if c.Current() == nil {
-		t.Fatal("Current() 返回 nil，应为空快照占位")
+		t.Fatal("Current() returned nil, should be an empty snapshot placeholder")
 	}
 	if _, ok := c.Current().Channel("ch1"); ok {
-		t.Fatal("空快照不该查到 ch1")
+		t.Fatal("empty snapshot should not find ch1")
 	}
 
 	c.Replace(
@@ -35,19 +35,19 @@ func TestReplaceAndAccessors(t *testing.T) {
 func TestReplaceIsAtomicSwap(t *testing.T) {
 	c := New()
 	c.Replace([]model.Channel{{ID: "old", Enabled: true}}, nil)
-	old := c.Current() // 持有旧快照
+	old := c.Current() // hold the old snapshot
 
 	c.Replace([]model.Channel{{ID: "new", Enabled: true}}, nil)
 
-	// 旧快照不受后续 Replace 影响（不可变）。
+	// The old snapshot is unaffected by later Replace calls (immutable).
 	if _, ok := old.Channel("old"); !ok {
-		t.Fatal("旧快照应仍含 old")
+		t.Fatal("old snapshot should still contain old")
 	}
 	if _, ok := old.Channel("new"); ok {
-		t.Fatal("旧快照不该含 new")
+		t.Fatal("old snapshot should not contain new")
 	}
-	// 新快照反映新配置。
+	// The new snapshot reflects the new config.
 	if _, ok := c.Current().Channel("new"); !ok {
-		t.Fatal("新快照应含 new")
+		t.Fatal("new snapshot should contain new")
 	}
 }

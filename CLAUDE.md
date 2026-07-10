@@ -12,8 +12,6 @@ Three disciplines constrain the whole design (see the package doc in `engine.go`
 - **Zero auth / zero tenancy** — the engine knows nothing about API keys or "users". Which group a request routes to is injected by the consumer per-request via `RouteContext`; "who is consuming" lives entirely on the consumer side, correlated back through the optional `RequestID`.
 - **Pure observability** — request-lifecycle stages surface synchronously through `OnEvent` (including raw capture); the engine itself persists nothing.
 
-Note: code comments and doc comments in this repo are written in **Chinese**. Keep new comments consistent with the surrounding file. All other project text (commits, PRs, this file) stays in English.
-
 ## Commands
 
 ```bash
@@ -43,7 +41,7 @@ A single `requestState` struct threads through the whole request, accumulating f
 
 ## The commit line (most important invariant)
 
-For **streaming**, `attemptStream` (`internal/proxy/attempt_stream.go`) splits every attempt at the **commit line** (收到上游"开始事件"那一刻 / receiving the upstream "start event"):
+For **streaming**, `attemptStream` (`internal/proxy/attempt_stream.go`) splits every attempt at the **commit line** (the moment the upstream "start event" is received):
 
 - **Before commit**: bytes are buffered, not forwarded. Failures here are invisible to the client — retry or switch upstream freely. Guarded by the **T1** timeout (`T1FirstEventTimeout`).
 - **At commit**: write the `200` header, flush the buffered bytes, lock in this upstream. Fires `OnCommitted`.

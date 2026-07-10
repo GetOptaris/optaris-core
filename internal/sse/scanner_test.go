@@ -22,7 +22,7 @@ func TestScannerSingleFrame(t *testing.T) {
 }
 
 func TestScannerNoLeadingSpace(t *testing.T) {
-	// 冒号后无空格也要正确取值。
+	// must extract the value correctly even with no space after the colon.
 	got := feedAll("data:hi\n\n")
 	want := []sse.Frame{{Data: "hi"}}
 	if !reflect.DeepEqual(got, want) {
@@ -31,7 +31,7 @@ func TestScannerNoLeadingSpace(t *testing.T) {
 }
 
 func TestScannerMultiDataLines(t *testing.T) {
-	// 多个 data 行用 \n 连接。
+	// multiple data lines are joined with \n.
 	got := feedAll("data: a\ndata: b\n\n")
 	want := []sse.Frame{{Data: "a\nb"}}
 	if !reflect.DeepEqual(got, want) {
@@ -48,7 +48,7 @@ func TestScannerMultipleFramesOneFeed(t *testing.T) {
 }
 
 func TestScannerHalfFrameAcrossFeeds(t *testing.T) {
-	// 把一帧拆成两次喂入，断言正确拼接。
+	// split one frame across two feeds, assert correct stitching.
 	var s sse.Scanner
 	if f := s.Feed([]byte(`data: {"par`)); len(f) != 0 {
 		t.Fatalf("expected no frame mid-feed, got %+v", f)
@@ -61,7 +61,7 @@ func TestScannerHalfFrameAcrossFeeds(t *testing.T) {
 }
 
 func TestScannerCRLFAcrossFeeds(t *testing.T) {
-	// \r 落在上次 Feed 末、\n 在下次开头，仍要正确处理 \r\n 行尾。
+	// \r at the end of the previous Feed, \n at the start of the next — still must handle the \r\n line ending correctly.
 	var s sse.Scanner
 	if f := s.Feed([]byte("data: x\r")); len(f) != 0 {
 		t.Fatalf("expected no frame mid-feed, got %+v", f)
@@ -74,7 +74,7 @@ func TestScannerCRLFAcrossFeeds(t *testing.T) {
 }
 
 func TestScannerCommentBlockNoFrame(t *testing.T) {
-	// 注释 / 纯 keep-alive 块（无 data 行）不产帧。
+	// comment / pure keep-alive blocks (no data line) produce no frame.
 	got := feedAll(": keep-alive\n\n")
 	if len(got) != 0 {
 		t.Errorf("comment-only block should not produce a frame, got %+v", got)
@@ -82,7 +82,7 @@ func TestScannerCommentBlockNoFrame(t *testing.T) {
 }
 
 func TestScannerFlushTrailingUnterminated(t *testing.T) {
-	// 流末未以空行收尾的半帧，Flush 应吐出（如截断的 data: [DONE]）。
+	// a trailing half-frame not terminated by a blank line at stream end should be emitted by Flush (e.g. a truncated data: [DONE]).
 	var s sse.Scanner
 	if f := s.Feed([]byte("data: [DONE]")); len(f) != 0 {
 		t.Fatalf("expected no frame before flush, got %+v", f)
@@ -95,8 +95,8 @@ func TestScannerFlushTrailingUnterminated(t *testing.T) {
 }
 
 func TestScannerFlushCRTermination(t *testing.T) {
-	// data 行后只剩一个孤立 \r（缺最后的 \n），典型 \r\n 流被截断场景。
-	// consume("\r") 去 \r 后变空行会就地派发，Flush 须接住这一帧而非吞掉。
+	// only a lone \r remains after the data line (the final \n is missing), a typical truncated-\r\n-stream case.
+	// consume("\r") strips \r into a blank line and dispatches in place; Flush must catch this frame rather than swallow it.
 	var s sse.Scanner
 	s.Feed([]byte("data: x\n\r"))
 	got := s.Flush()
@@ -107,7 +107,7 @@ func TestScannerFlushCRTermination(t *testing.T) {
 }
 
 func TestScannerFlushAfterTerminatedNoOp(t *testing.T) {
-	// 已正常收尾的流，Flush 不应再造帧（不合成结束事件）。
+	// for a normally terminated stream, Flush should not create another frame (no synthesizing an end event).
 	var s sse.Scanner
 	s.Feed([]byte("data: {\"x\":1}\n\n"))
 	if f := s.Flush(); len(f) != 0 {

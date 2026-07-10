@@ -12,22 +12,26 @@ import (
 	"github.com/getoptaris/optaris-core/usage"
 )
 
-// readMsg 是 reader goroutine 送给主循环的一段读取结果：data 为新读到的原始字节（拷贝），
-// err 非 nil 表示流结束 / 读错误（含 io.EOF）。
+// readMsg is one read result the reader goroutine sends to the main loop: data is the newly read
+// raw bytes (a copy), err non-nil means the stream ended / a read error occurred (including io.EOF).
 type readMsg struct {
 	data []byte
 	err  error
 }
 
-// attemptStream 处理流式尝试：提交线 + T1/T2 + 原样转发 + 提交后失败写流内错误。
+// attemptStream handles a streaming attempt: commit line + T1/T2 + verbatim forwarding + on
+// post-commit failure write an in-stream error.
 //
-// 提交线：收到「开始事件」前缓冲、不转发给用户，此阶段失败可
-// 重试 / 换上游（用户无感）；收到开始事件即提交（写响应头 + 开始刷给用户、锁定上游）；提交后
-// 再失败不再重试，直接以格式内错误终止用户的流。
+// Commit line: before the "start event" is received, bytes are buffered and not forwarded to the
+// user; failures in this phase are retryable / switchable to another upstream (invisible to the
+// user); receiving the start event commits (write the response header + start flushing to the user,
+// lock in the upstream); after commit, a further failure is no longer retried and terminates the
+// user's stream directly with an in-stream error.
 func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res AttemptResult) {
-	// 抓包（仅 in.Capture 开启）：capBody 累计上游原始响应字节（提交前缓冲 + 提交后全部 chunk，
-	// 未经 usageStripWriter 剥离，正是 C 所需），经 defer 赋给 ac.RespBody。capBody 只在主循环
-	// goroutine append，与 reader goroutine 无共享写，故无竞态。
+	// Capture (only when in.Capture is on): capBody accumulates the upstream's raw response bytes
+	// (pre-commit buffer + all post-commit chunks, not stripped by usageStripWriter, exactly what C
+	// needs), assigned to ac.RespBody via defer. capBody is appended only in the main-loop
+	// goroutine, with no shared write with the reader goroutine, so there's no race.
 	var ac *AttemptCapture
 	var capBody []byte
 	if in.Capture {
@@ -35,14 +39,16 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 		defer func() { ac.RespBody = capBody; res.Capture = ac }()
 	}
 
-	// 子 ctx：超时 / 正常结束时 cancel() 取消对上游的请求、解阻塞 reader goroutine；父 ctx
-	// （用户）不被我们取消，故 ctx.Err() 只反映客户端断连。
+	// Child ctx: on timeout / normal end, cancel() cancels the request to the upstream and unblocks
+	// the reader goroutine; the parent ctx (the user's) is not canceled by us, so ctx.Err() only
+	// reflects a client disconnect.
 	reqCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	// OpenAI Chat 流式：为统计确保 include_usage=true（现算转发 body，不覆盖 in.Body 缓冲）。
-	// 用户原本没要 usage（strip）时，出流要剥离因注入而多出的 usage chunk。其它格式转发
-	// body == in.Body、不剥离。
+	// OpenAI Chat streaming: ensure include_usage=true for stats (computed forwarding body now, does
+	// not overwrite the in.Body buffer). When the user didn't originally ask for usage (strip), the
+	// outgoing stream must strip the extra usage chunk that appeared because of the injection. Other
+	// formats forward body == in.Body and don't strip.
 	fwdBody := in.Body
 	strip := false
 	if in.Format == model.FormatOpenAIChat {
@@ -59,7 +65,7 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 	if ac != nil {
 		ac.UpstreamURL = req.URL.String()
 		ac.ReqHeaders = req.Header.Clone()
-		ac.ReqBody = fwdBody // 实际发出的 body（OpenAI Chat 流式为注入 include_usage 后的）
+		ac.ReqBody = fwdBody // the body actually sent (for OpenAI Chat streaming, after injecting include_usage)
 	}
 
 	sentAt := time.Now()
@@ -80,13 +86,13 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 
 	if resp.StatusCode != http.StatusOK {
 		if ac != nil {
-			// reader goroutine 尚未启动，直接读 resp.Body 安全：读完整错误体（受响应上限截断）。
+			// The reader goroutine hasn't started yet, so reading resp.Body directly is safe: read the full error body (truncated by the response limit).
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, in.Settings.MaxResponseBodyBytes+1))
 			if int64(len(b)) > in.Settings.MaxResponseBodyBytes {
 				b = b[:in.Settings.MaxResponseBodyBytes]
 				ac.RespBodyTruncated = true
 			}
-			capBody = b // 经 defer 赋给 ac.RespBody
+			capBody = b // assigned to ac.RespBody via defer
 			res.FailClass, res.RawErr = failStatus, snippet(b)
 		} else {
 			res.FailClass, res.RawErr = failStatus, readErrSnippet(resp.Body)
@@ -94,8 +100,9 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 		return res
 	}
 
-	// reader goroutine：阻塞读 resp.Body，把 chunk 拷贝送 channel；流结束送 {err}。送通道时
-	// select reqCtx.Done() 兜底，避免主循环已返回后 goroutine 永久阻塞（泄漏）。
+	// Reader goroutine: blocking-read resp.Body, copy each chunk and send it to the channel; on
+	// stream end send {err}. When sending to the channel, select on reqCtx.Done() as a fallback to
+	// avoid the goroutine blocking forever (leaking) after the main loop has already returned.
 	msgs := make(chan readMsg)
 	go func() {
 		buf := make([]byte, 32*1024)
@@ -121,15 +128,17 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 	}()
 
 	flusher, hasFlusher := w.(http.Flusher)
-	// 剥离场景：用支持 Flusher 的剥离 writer 包裹 w，commit / 转发对 w 的写都经它过滤。
-	// Flusher 不支持时不包裹（commit 仍按 failNoFlusher 走，行为不变）。
+	// Strip scenario: wrap w in a Flusher-capable stripping writer; commit / forwarding writes to w
+	// all go through its filter. When Flusher is unsupported, don't wrap (commit still goes down the
+	// failNoFlusher path, behavior unchanged).
 	var sw *usageStripWriter
 	if strip && hasFlusher {
 		sw = newUsageStripWriter(w, flusher)
 		w = sw
 		flusher = sw
 	}
-	// 提交后流结束时，把剥离 writer 缓冲里最后一段未收尾事件下刷（仅已提交才触碰底层 writer）。
+	// When the stream ends after commit, flush down the last unterminated event left in the
+	// stripping writer's buffer (only touch the underlying writer once committed).
 	defer func() {
 		if sw != nil && res.Committed {
 			sw.finish()
@@ -139,11 +148,11 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 	scanner := &sse.Scanner{}
 	classifier := sse.ClassifierFor(in.Format)
 	state := sse.NewParseState()
-	acc := usage.NewAccumulator(in.Format) // 逐帧累积上游 usage（取自原始字节，未经剥离）
+	acc := usage.NewAccumulator(in.Format) // accumulate upstream usage frame by frame (taken from raw bytes, not stripped)
 
-	var rawBuf []byte  // 提交前缓冲的原始字节（提交时整段刷出）
-	var t2 *time.Timer // 提交后才创建：相邻事件最大间隔
-	endSeen := false   // 是否见过结束事件
+	var rawBuf []byte  // raw bytes buffered pre-commit (flushed out as a whole at commit)
+	var t2 *time.Timer // created only after commit: max gap between adjacent events
+	endSeen := false   // whether the end event has been seen
 	t1 := time.NewTimer(time.Duration(in.Settings.T1FirstEventTimeout))
 	defer t1.Stop()
 	defer func() {
@@ -152,11 +161,12 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 		}
 	}()
 
-	// commit 执行提交：写响应头 + 200，把缓冲的原始字节整段刷出，启动 T2。返回 false 表示
-	// ResponseWriter 不支持 Flusher（按 502 失败处理，此前未写任何响应头）。
+	// commit performs the commit: write the response header + 200, flush out the buffered raw bytes
+	// as a whole, start T2. Returns false when the ResponseWriter doesn't support Flusher (handled
+	// as a 502 failure; no response header has been written before this point).
 	commit := func() bool {
 		if !hasFlusher {
-			res.FailClass, res.RawErr = failNoFlusher, "ResponseWriter 不支持 http.Flusher"
+			res.FailClass, res.RawErr = failNoFlusher, "ResponseWriter does not support http.Flusher"
 			return false
 		}
 		copyRespHeaders(w, resp, in.ReqID)
@@ -164,7 +174,7 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 		_, _ = w.Write(rawBuf)
 		flusher.Flush()
 		res.Committed = true
-		res.StrippedUsage = strip // 提交成功 + strip：最终响应体会剥离注入的 usage chunk（D 标记）
+		res.StrippedUsage = strip // commit succeeded + strip: the final response body will strip the injected usage chunk (marker D)
 		t2 = time.NewTimer(time.Duration(in.Settings.T2IdleTimeout))
 		if in.OnCommitted != nil {
 			in.OnCommitted()
@@ -172,26 +182,26 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 		return true
 	}
 
-	// classify 处理一批帧：提交线判定、计时、结束标记。返回 true 表示已判定终止（res 已填）。
+	// classify processes a batch of frames: commit-line decision, timing, end marking. Returns true when termination is decided (res already filled).
 	classify := func(frames []sse.Frame, now time.Time) (done bool) {
 		for _, f := range frames {
 			cl := classifier.Classify(f, state)
 			if cl.Ignore {
-				continue // ping：不参与判定、不重置 T2
+				continue // ping: doesn't participate in the decision, doesn't reset T2
 			}
 			if cl.Usage != nil {
-				acc.Add(cl.Usage) // 累积上游报告的 usage（Claude 合并 message_start/delta）
+				acc.Add(cl.Usage) // accumulate the usage reported by the upstream (Claude merges message_start/delta)
 			}
 			if !res.Committed {
 				if !cl.IsStart {
-					res.FailClass, res.RawErr = failNoStart, "首个事件不是开始事件"
+					res.FailClass, res.RawErr = failNoStart, "the first event is not a start event"
 					return true
 				}
 				if !commit() {
 					return true
 				}
 			} else {
-				resetTimer(t2, time.Duration(in.Settings.T2IdleTimeout)) // 非 ping 事件重置 T2
+				resetTimer(t2, time.Duration(in.Settings.T2IdleTimeout)) // a non-ping event resets T2
 			}
 			if cl.IsContent {
 				res.LastContentAt = now
@@ -212,7 +222,7 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 	}
 
 	for {
-		// 提交前用 T1（单次截止、不随 chunk 重置）；提交后用 T2（每来非 ping 事件重置）。
+		// Pre-commit use T1 (a single deadline, not reset per chunk); post-commit use T2 (reset on each non-ping event).
 		timeoutC := t1.C
 		if res.Committed {
 			timeoutC = t2.C
@@ -223,17 +233,18 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 			return res
 		case <-timeoutC:
 			if res.Committed {
-				aierr.WriteStream(w, in.Format, "上游流空闲超时")
-				res.FailClass, res.RawErr = failStreamBroken, "T2 空闲超时"
+				aierr.WriteStream(w, in.Format, "upstream stream idle timeout")
+				res.FailClass, res.RawErr = failStreamBroken, "T2 idle timeout"
 				return res
 			}
-			res.FailClass, res.RawErr = failT1Timeout, "等待开始事件超时"
+			res.FailClass, res.RawErr = failT1Timeout, "timed out waiting for the start event"
 			return res
 		case m := <-msgs:
 			now := time.Now()
 			if len(m.data) > 0 {
-				// 抓包 tee：累计上游原始字节（提交前后全部），只读旁路、不碰转发 / 计时器 / ctx。
-				// 超 MaxResponseBodyBytes 截断诊断副本并标记，**不影响转发给用户的完整流**。
+				// Capture tee: accumulate the upstream's raw bytes (all of them, pre- and post-commit),
+				// read-only side path — doesn't touch forwarding / timers / ctx. Over MaxResponseBodyBytes,
+				// truncate the diagnostic copy and mark it, **without affecting the full stream forwarded to the user**.
 				if ac != nil && !ac.RespBodyTruncated {
 					if remain := in.Settings.MaxResponseBodyBytes - int64(len(capBody)); remain > 0 {
 						take := m.data
@@ -247,16 +258,18 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 					}
 				}
 				if res.Committed {
-					// 提交后：原样转发本 chunk。
+					// Post-commit: forward this chunk verbatim.
 					_, _ = w.Write(m.data)
 					flusher.Flush()
 				} else {
-					// 提交前：缓冲原始字节，待提交时整段刷出。复用非流式响应体上限做安全阀：
-					// 防异常上游在 T1 窗口内无界推送（尤其连续 ping / 无帧边界数据撑爆内存）。
-					// 超限按提交前失败处理（可重试 / 换上游，用户无感）。
+					// Pre-commit: buffer raw bytes, to be flushed out as a whole at commit. Reuse the
+					// non-streaming response body limit as a safety valve: guard against an abnormal
+					// upstream pushing unbounded data within the T1 window (especially continuous pings /
+					// data with no frame boundary blowing up memory). Over-limit is handled as a pre-commit
+					// failure (retryable / switchable to another upstream, invisible to the user).
 					rawBuf = append(rawBuf, m.data...)
 					if int64(len(rawBuf)) > in.Settings.MaxResponseBodyBytes {
-						res.FailClass, res.RawErr = failPreCommitOversize, "提交前缓冲超上限（上游迟迟未发开始事件）"
+						res.FailClass, res.RawErr = failPreCommitOversize, "pre-commit buffer exceeds the limit (upstream took too long to send the start event)"
 						return res
 					}
 				}
@@ -265,37 +278,38 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 				}
 			}
 			if m.err != nil {
-				// 客户端断连优先：父 ctx 取消导致的读错误不算上游失败（不写流内错误、不喂样本）。
-				// 我们只在返回时才 cancel 子 ctx，故运行中出现 ctx.Err() 必是客户端断连。
+				// Client disconnect takes priority: a read error caused by the parent ctx being canceled
+				// is not counted as an upstream failure (don't write an in-stream error, don't record a
+				// sample). We only cancel the child ctx on return, so a ctx.Err() appearing mid-run must be a client disconnect.
 				if ctx.Err() != nil {
 					res.ClientCanceled = true
 					return res
 				}
-				// 流结束：尾帧字节已随上个 chunk 转发，这里只分类（不重复转发）。
+				// Stream end: the tail-frame bytes were already forwarded with the previous chunk, so here we only classify (no re-forwarding).
 				if classify(scanner.Flush(), now) {
 					return res
 				}
 				if res.Committed {
 					if endSeen {
-						res.Usage = acc.Result() // 仅正常结束才报 usage（缺 usage → nil）
+						res.Usage = acc.Result() // report usage only on a normal end (missing usage → nil)
 						res.Success = true
 						return res
 					}
-					aierr.WriteStream(w, in.Format, "上游流中途结束（缺结束事件）")
+					aierr.WriteStream(w, in.Format, "upstream stream ended midway (missing end event)")
 					res.FailClass, res.RawErr = failStreamBroken, streamEndErr(m.err)
 					return res
 				}
-				res.FailClass, res.RawErr = failNoStart, "上游未发送开始事件即结束"
+				res.FailClass, res.RawErr = failNoStart, "upstream ended without sending a start event"
 				return res
 			}
 		}
 	}
 }
 
-// streamEndErr 把流结束的底层错误转成原始错误文本；正常 EOF（漏结束事件）给出可读说明。
+// streamEndErr converts the underlying stream-end error into raw error text; a normal EOF (missing end event) gets a readable explanation.
 func streamEndErr(err error) string {
 	if err == nil || err == io.EOF {
-		return "上游连接中断"
+		return "upstream connection interrupted"
 	}
 	return trunc(err.Error())
 }

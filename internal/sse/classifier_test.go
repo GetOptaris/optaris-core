@@ -7,13 +7,13 @@ import (
 	"github.com/getoptaris/optaris-core/model"
 )
 
-// want 是对单帧分类结果的期望（usage 只看是否非 nil）。
+// want is the expected classification result for a single frame (usage only checks non-nil).
 type want struct {
 	ignore, start, content, first, end, usage bool
 }
 
-// classifyStream 把构造的样本流喂入 Scanner，再用对应格式分类器逐帧 Classify（每流一个
-// 全新 ParseState），返回帧与分类结果。
+// classifyStream feeds the constructed sample stream into a Scanner, then classifies each frame with the matching format classifier (a
+// brand-new ParseState per stream), returning the frames and classification results.
 func classifyStream(t *testing.T, format model.Format, raw string) ([]sse.Frame, []sse.Classification) {
 	t.Helper()
 	frames := feedAll(raw)
@@ -32,19 +32,19 @@ func classifyStream(t *testing.T, format model.Format, raw string) ([]sse.Frame,
 func checkWants(t *testing.T, cs []sse.Classification, wants []want) {
 	t.Helper()
 	if len(cs) != len(wants) {
-		t.Fatalf("帧数 = %d, 期望 %d", len(cs), len(wants))
+		t.Fatalf("frame count = %d, want %d", len(cs), len(wants))
 	}
 	for i, w := range wants {
 		got := cs[i]
 		if got.Ignore != w.ignore || got.IsStart != w.start || got.IsContent != w.content ||
 			got.IsFirstContent != w.first || got.IsEnd != w.end || (got.Usage != nil) != w.usage {
-			t.Errorf("帧 %d: got{ignore:%v start:%v content:%v first:%v end:%v usage:%v}, want %+v",
+			t.Errorf("frame %d: got{ignore:%v start:%v content:%v first:%v end:%v usage:%v}, want %+v",
 				i, got.Ignore, got.IsStart, got.IsContent, got.IsFirstContent, got.IsEnd, got.Usage != nil, w)
 		}
 	}
 }
 
-// startAndFirstContentDistinct 断言开始帧与首内容帧不是同一帧（Claude/Responses/Gemini）。
+// startAndFirstContentDistinct asserts the start frame and the first-content frame are not the same frame (Claude/Responses/Gemini).
 func startAndFirstContentDistinct(t *testing.T, cs []sse.Classification) {
 	t.Helper()
 	startIdx, firstIdx := -1, -1
@@ -57,14 +57,14 @@ func startAndFirstContentDistinct(t *testing.T, cs []sse.Classification) {
 		}
 	}
 	if startIdx < 0 || firstIdx < 0 {
-		t.Fatalf("缺开始帧(%d)或首内容帧(%d)", startIdx, firstIdx)
+		t.Fatalf("missing start frame (%d) or first-content frame (%d)", startIdx, firstIdx)
 	}
 	if startIdx == firstIdx {
-		t.Errorf("开始帧与首内容帧应为不同帧，均为 %d", startIdx)
+		t.Errorf("start frame and first-content frame should be different frames, both are %d", startIdx)
 	}
 }
 
-// ---- 四格式正常流 ----
+// ---- four-format normal flow ----
 
 func TestClaudeNormalFlow(t *testing.T) {
 	raw := "" +
@@ -84,7 +84,7 @@ func TestClaudeNormalFlow(t *testing.T) {
 		{content: true, first: true}, // content_block_delta "Hello"
 		{content: true},              // content_block_delta " world"
 		{},                           // content_block_stop
-		{usage: true},                // message_delta（输出 usage，不算内容）
+		{usage: true},                // message_delta (output usage, not counted as content)
 		{end: true},                  // message_stop
 	})
 	startAndFirstContentDistinct(t, cs)
@@ -100,11 +100,11 @@ func TestOpenAIChatNormalFlow(t *testing.T) {
 		"data: [DONE]\n\n"
 	_, cs := classifyStream(t, model.FormatOpenAIChat, raw)
 	checkWants(t, cs, []want{
-		{start: true},                // role-only delta：开始但不算内容
-		{content: true, first: true}, // 首个 content
-		{content: true},              // 第二个 content
-		{},                           // 纯 finish_reason 收尾 chunk
-		{usage: true},                // include_usage 末 chunk（choices 为空）
+		{start: true},                // role-only delta: start but not content
+		{content: true, first: true}, // first content
+		{content: true},              // second content
+		{},                           // pure finish_reason closing chunk
+		{usage: true},                // include_usage final chunk (choices empty)
 		{end: true},                  // [DONE]
 	})
 }
@@ -123,14 +123,14 @@ func TestOpenAIResponsesNormalFlow(t *testing.T) {
 		{},                           // response.in_progress
 		{content: true, first: true}, // output_text.delta "Hello"
 		{content: true},              // output_text.delta " world"
-		{},                           // output_text.done（非 .delta）
+		{},                           // output_text.done (not .delta)
 		{end: true, usage: true},     // response.completed
 	})
 	startAndFirstContentDistinct(t, cs)
 }
 
 func TestGeminiNormalFlow(t *testing.T) {
-	// 合成「首 chunk parts 为空、次 chunk 才有内容」，使开始帧 ≠ 首内容帧。
+	// Synthesize "first chunk has empty parts, only the second chunk has content" so the start frame != the first-content frame.
 	raw := "" +
 		"data: {\"candidates\":[{\"content\":{\"parts\":[],\"role\":\"model\"},\"index\":0}]}\n\n" +
 		"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hello\"}],\"role\":\"model\"},\"index\":0}]}\n\n" +
@@ -138,15 +138,15 @@ func TestGeminiNormalFlow(t *testing.T) {
 		"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"!\"}],\"role\":\"model\"},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}\n\n"
 	_, cs := classifyStream(t, model.FormatGemini, raw)
 	checkWants(t, cs, []want{
-		{start: true},                           // 首 chunk parts 为空：仅开始
-		{content: true, first: true},            // 首个含内容 chunk
-		{content: true},                         // 第二个含内容 chunk
-		{content: true, end: true, usage: true}, // 末 chunk：含内容 + finishReason + usage
+		{start: true},                           // first chunk parts empty: start only
+		{content: true, first: true},            // first content-bearing chunk
+		{content: true},                         // second content-bearing chunk
+		{content: true, end: true, usage: true}, // final chunk: content + finishReason + usage
 	})
 	startAndFirstContentDistinct(t, cs)
 }
 
-// ---- Claude ping 洪水 ----
+// ---- Claude ping flood ----
 
 func TestClaudePingFlood(t *testing.T) {
 	ping := "event: ping\ndata: {\"type\":\"ping\"}\n\n"
@@ -167,7 +167,7 @@ func TestClaudePingFlood(t *testing.T) {
 	})
 }
 
-// ---- 缺 message_start：没有任何帧 IsStart ----
+// ---- missing message_start: no frame has IsStart ----
 
 func TestClaudeMissingMessageStart(t *testing.T) {
 	raw := "" +
@@ -178,12 +178,12 @@ func TestClaudeMissingMessageStart(t *testing.T) {
 	_, cs := classifyStream(t, model.FormatClaude, raw)
 	for i, c := range cs {
 		if c.IsStart {
-			t.Errorf("帧 %d 不应有 IsStart（流缺 message_start）", i)
+			t.Errorf("frame %d should not have IsStart (stream missing message_start)", i)
 		}
 	}
 }
 
-// ---- 漏结束：没有任何帧 IsEnd ----
+// ---- missing end: no frame has IsEnd ----
 
 func TestMissingEndNoIsEnd(t *testing.T) {
 	cases := []struct {
@@ -192,20 +192,20 @@ func TestMissingEndNoIsEnd(t *testing.T) {
 		raw    string
 	}{
 		{
-			"claude 漏 message_stop", model.FormatClaude,
+			"claude missing message_stop", model.FormatClaude,
 			"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{}}}\n\n" +
 				"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"hi\"}}\n\n",
 		},
 		{
-			"openai chat 漏 [DONE]", model.FormatOpenAIChat,
+			"openai chat missing [DONE]", model.FormatOpenAIChat,
 			"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
 		},
 		{
-			"gemini 无 finishReason", model.FormatGemini,
+			"gemini no finishReason", model.FormatGemini,
 			"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]}}]}\n\n",
 		},
 		{
-			"responses 无 completed", model.FormatOpenAIResponses,
+			"responses no completed", model.FormatOpenAIResponses,
 			"event: response.created\ndata: {\"type\":\"response.created\"}\n\n" +
 				"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n",
 		},
@@ -215,14 +215,14 @@ func TestMissingEndNoIsEnd(t *testing.T) {
 			_, cs := classifyStream(t, c.format, c.raw)
 			for i, got := range cs {
 				if got.IsEnd {
-					t.Errorf("帧 %d 不应有 IsEnd（流漏结束事件）", i)
+					t.Errorf("frame %d should not have IsEnd (stream missing end event)", i)
 				}
 			}
 		})
 	}
 }
 
-// ---- usage 定位：断言 Usage 落在正确帧，且交出的是整条事件 data ----
+// ---- usage location: assert Usage lands on the correct frame and hands out the entire event data ----
 
 func TestUsageLocation(t *testing.T) {
 	t.Run("claude: message_start + message_delta", func(t *testing.T) {
@@ -234,7 +234,7 @@ func TestUsageLocation(t *testing.T) {
 		frames, cs := classifyStream(t, model.FormatClaude, raw)
 		assertUsageOn(t, frames, cs, map[int]bool{0: true, 1: false, 2: true, 3: false})
 	})
-	t.Run("openai chat: 末 usage chunk", func(t *testing.T) {
+	t.Run("openai chat: final usage chunk", func(t *testing.T) {
 		raw := "" +
 			"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n" +
 			"data: {\"choices\":[],\"usage\":{\"total_tokens\":15}}\n\n" +
@@ -249,7 +249,7 @@ func TestUsageLocation(t *testing.T) {
 		frames, cs := classifyStream(t, model.FormatOpenAIResponses, raw)
 		assertUsageOn(t, frames, cs, map[int]bool{0: false, 1: true})
 	})
-	t.Run("gemini: 带 usageMetadata 的 chunk", func(t *testing.T) {
+	t.Run("gemini: chunk with usageMetadata", func(t *testing.T) {
 		raw := "" +
 			"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]}}]}\n\n" +
 			"data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"totalTokenCount\":15}}\n\n"
@@ -258,40 +258,40 @@ func TestUsageLocation(t *testing.T) {
 	})
 }
 
-// assertUsageOn 断言指定帧的 Usage 存在性，且非 nil 时交出的就是整条事件 data。
+// assertUsageOn asserts the presence of Usage on the specified frames, and that when non-nil it hands out exactly the entire event data.
 func assertUsageOn(t *testing.T, frames []sse.Frame, cs []sse.Classification, wantUsage map[int]bool) {
 	t.Helper()
 	for i, c := range cs {
 		if (c.Usage != nil) != wantUsage[i] {
-			t.Errorf("帧 %d: usage 存在性 = %v, 期望 %v", i, c.Usage != nil, wantUsage[i])
+			t.Errorf("frame %d: usage presence = %v, want %v", i, c.Usage != nil, wantUsage[i])
 			continue
 		}
 		if c.Usage != nil && string(c.Usage) != frames[i].Data {
-			t.Errorf("帧 %d: Usage 应等于整条事件 data\n got: %s\nwant: %s", i, string(c.Usage), frames[i].Data)
+			t.Errorf("frame %d: Usage should equal the entire event data\n got: %s\nwant: %s", i, string(c.Usage), frames[i].Data)
 		}
 	}
 }
 
-// ---- OpenAI Chat 推理增量计为内容 ----
+// ---- OpenAI Chat reasoning delta counted as content ----
 
 func TestOpenAIChatReasoning(t *testing.T) {
-	// 推理模型先吐 reasoning_content（思维链），再吐正式 content；首内容应落在首个推理增量，
-	// 而非等到正式 content（否则路由的首 token 计时会把整段思考时间算进去）。
+	// A reasoning model first emits reasoning_content (chain-of-thought), then the real content; first content should land on the first reasoning delta,
+	// not wait for the real content (otherwise the router's first-token timing would count the entire thinking time).
 	raw := "" +
 		"data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n" +
-		"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"思考中\"}}]}\n\n" +
-		"data: {\"choices\":[{\"delta\":{\"content\":\"答案\"}}]}\n\n" +
+		"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"thinking\"}}]}\n\n" +
+		"data: {\"choices\":[{\"delta\":{\"content\":\"answer\"}}]}\n\n" +
 		"data: [DONE]\n\n"
 	_, cs := classifyStream(t, model.FormatOpenAIChat, raw)
 	checkWants(t, cs, []want{
-		{start: true},                // role-only：开始但不算内容
-		{content: true, first: true}, // 首个 reasoning_content 增量 = 首内容
-		{content: true},              // 正式 content
+		{start: true},                // role-only: start but not content
+		{content: true, first: true}, // first reasoning_content delta = first content
+		{content: true},              // real content
 		{end: true},                  // [DONE]
 	})
 }
 
-// ---- 畸形 JSON：全 false 且不推进 state ----
+// ---- malformed JSON: all false and does not advance state ----
 
 func TestMalformedJSONInert(t *testing.T) {
 	cases := []struct {
@@ -313,7 +313,7 @@ func TestMalformedJSONInert(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			_, cs := classifyStream(t, c.format, c.raw)
-			// 畸形帧全 false；紧随的有效帧仍为 start+firstContent，证明 state 未被推进。
+			// malformed frame is all false; the following valid frame is still start+firstContent, proving state was not advanced.
 			checkWants(t, cs, []want{
 				{},
 				{start: true, content: true, first: true},
@@ -322,7 +322,7 @@ func TestMalformedJSONInert(t *testing.T) {
 	}
 }
 
-// ---- 省略 event: 行：从 data.type 回退取事件类型 ----
+// ---- omitted event: line: fall back to reading the event type from data.type ----
 
 func TestEventOmittedFallback(t *testing.T) {
 	t.Run("claude", func(t *testing.T) {
@@ -351,20 +351,20 @@ func TestEventOmittedFallback(t *testing.T) {
 	})
 }
 
-// ---- Gemini 纯 error chunk 不标 IsStart ----
+// ---- Gemini pure error chunk is not marked IsStart ----
 
 func TestGeminiErrorChunkNotStart(t *testing.T) {
-	// 顶层 error chunk（无 candidates / usageMetadata）不是开始事件，应全 false——
-	// 「只有 error 的流」于是无任何 IsStart，供代理判为提交前失败。
+	// A top-level error chunk (no candidates / usageMetadata) is not a start event and should be all false —
+	// an "error-only stream" thus has no IsStart, letting the proxy judge it a pre-commit failure.
 	raw := "data: {\"error\":{\"code\":500,\"message\":\"boom\"}}\n\n"
 	_, cs := classifyStream(t, model.FormatGemini, raw)
 	checkWants(t, cs, []want{{}})
 }
 
-// ---- 工厂未知格式 ----
+// ---- factory unknown format ----
 
 func TestClassifierForUnknown(t *testing.T) {
 	if cl := sse.ClassifierFor(model.Format("bogus")); cl != nil {
-		t.Errorf("未知格式应返回 nil，得 %T", cl)
+		t.Errorf("unknown format should return nil, got %T", cl)
 	}
 }

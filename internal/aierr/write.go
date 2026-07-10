@@ -8,34 +8,34 @@ import (
 	"github.com/getoptaris/optaris-core/model"
 )
 
-// Write 用「用户所用格式自身的错误信封」写出一个**带状态码**的失败响应。**只给 /v1/*、
-// /v1beta/* 用**，与管理接口的 adminerr 网关 JSON 错误结构互不混用。
+// Write writes a failure response **with a status code** using "the error envelope of the format the user is using". **Only for /v1/*,
+// /v1beta/***, never mixed with the admin interface's adminerr gateway JSON error structure.
 //
-// httpStatus 同时用于 WriteHeader 与 Gemini 信封里的 code 数字；kind 决定各格式的
-// type / status 取值。用于提交前（尚未写过响应头）的失败：401/400/413/404 与提交前全败的 502。
+// httpStatus is used both for WriteHeader and for the code number in the Gemini envelope; kind decides each format's
+// type / status values. Used for pre-commit failures (before any response header has been written): 401/400/413/404 and the pre-commit all-failed 502.
 func Write(w http.ResponseWriter, format model.Format, httpStatus int, kind Kind, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(httpStatus)
 	if err := json.NewEncoder(w).Encode(envelopeFor(format, httpStatus, kind, message)); err != nil {
-		slog.Error("写出 AI 错误响应失败", "format", format, "status", httpStatus, "err", err)
+		slog.Error("failed to write AI error response", "format", format, "status", httpStatus, "err", err)
 	}
 }
 
-// WriteStream 在**已提交**的 SSE 流上写出格式内错误后即终止（提交后中途失败：流断 / 漏结束
-// 事件 / T2 空闲超时）。此时响应头与 200 状态码早已写出，**不能**再写状态码——只往流里追加一帧
-// 错误事件。语义恒为 Upstream（HTTP 含义 502，仅用于 Gemini 信封的 code 数字）。
+// WriteStream writes an in-format error onto an **already-committed** SSE stream and then terminates (post-commit mid-stream failure: stream broken / missing end
+// event / T2 idle timeout). At this point the response header and 200 status code have long been written, so it **cannot** write a status code again — it only appends one
+// error event frame to the stream. The semantics are always Upstream (HTTP meaning 502, used only for the code number in the Gemini envelope).
 //
-// 各格式流内错误形态：
-//   - Claude：event: error + data:{信封}
-//   - OpenAI（Chat/Responses）：data:{信封}，发出后即断开、**不再发 [DONE]**
-//   - Gemini SSE：data:{信封}
+// In-stream error shapes per format:
+//   - Claude: event: error + data:{envelope}
+//   - OpenAI (Chat/Responses): data:{envelope}, disconnects right after sending, **no more [DONE]**
+//   - Gemini SSE: data:{envelope}
 //
-// 此处**只报当前这一个上游**的中途失败，不带「全部上游错误」（后者仅用于提交前全败的 502）。
-// 写完即 Flush（若 w 支持），确保错误帧立刻抵达用户。
+// Here it **reports only this one current upstream**'s mid-stream failure, not carrying "all upstream errors" (the latter is only used for the pre-commit all-failed 502).
+// It Flushes right after writing (if w supports it), ensuring the error frame reaches the user immediately.
 func WriteStream(w http.ResponseWriter, format model.Format, message string) {
 	payload, err := json.Marshal(envelopeFor(format, http.StatusBadGateway, Upstream, message))
 	if err != nil {
-		slog.Error("序列化流内错误信封失败", "format", format, "err", err)
+		slog.Error("failed to marshal in-stream error envelope", "format", format, "err", err)
 		return
 	}
 
@@ -48,7 +48,7 @@ func WriteStream(w http.ResponseWriter, format model.Format, message string) {
 	frame = append(frame, "\n\n"...)
 
 	if _, err := w.Write(frame); err != nil {
-		slog.Error("写出流内错误失败", "format", format, "err", err)
+		slog.Error("failed to write in-stream error", "format", format, "err", err)
 		return
 	}
 	if f, ok := w.(http.Flusher); ok {

@@ -1,14 +1,14 @@
-// Package sse 把四种上游格式（OpenAI Chat / OpenAI Responses / Claude / Gemini）的
-// 流式响应分帧并分类，是网关「按协议判定成败」的原子地基。
+// Package sse frames and classifies the streaming responses of the four upstream formats (OpenAI Chat / OpenAI Responses / Claude / Gemini),
+// the atomic bedrock of the gateway's "judging success/failure by protocol".
 //
-// 它是**纯函数 / 纯解析**：不发网络请求、不接代理。两个职责：
-//   - Scanner：增量喂入字节、吐出原始 SSE 帧（处理跨 TCP 包的半截帧、多行 data）。
-//   - Classifier：按 model.Format 分派四实现，对每帧产出统一判定（忽略 / 开始事件 /
-//     含内容 / 首个含内容 / 结束事件 + usage 定位）。
+// It is **pure functions / pure parsing**: it makes no network requests and touches no proxy. Two responsibilities:
+//   - Scanner: incrementally fed bytes, emits raw SSE frames (handles half-frames spanning TCP packets, multi-line data).
+//   - Classifier: dispatches four implementations by model.Format, producing a unified verdict per frame (ignore / start event /
+//     content / first content / end event + usage location).
 //
-// 下游复用（解析器是唯一的事件判定来源）：路由用「首个含内容事件」计首 token 时间、
-// 代理用「开始事件」做提交线与失败判定、usage 提取用 Usage 取归一化 token。判定只在本包
-// 产出一次，避免「提交点 vs 首 token 计时点」语义在多处漂移。
+// Downstream reuse (the parser is the single source of event verdicts): routing uses the "first content-bearing event" to time the first token,
+// the proxy uses the "start event" for the commit line and failure verdict, and usage extraction uses Usage to get normalized tokens. The verdict is
+// produced only once in this package, avoiding "commit point vs first-token timing point" semantics drifting across multiple places.
 package sse
 
 import (
@@ -16,32 +16,32 @@ import (
 	"strings"
 )
 
-// Frame 是一条完整的 SSE 事件。Event 为 `event:` 字段值（OpenAI Chat / Gemini 这类
-// 「纯 data」流为空串）；Data 为该事件所有 `data:` 行用 "\n" 连接后的内容。
+// Frame is one complete SSE event. Event is the `event:` field value (empty string for "pure-data" streams such as
+// OpenAI Chat / Gemini); Data is the content of all this event's `data:` lines joined with "\n".
 type Frame struct {
 	Event string
 	Data  string
 }
 
-// Scanner 把上游原生 SSE/分块字节流增量分帧。零值可用。
+// Scanner incrementally frames the upstream's raw SSE/chunked byte stream. The zero value is usable.
 //
-// 非并发安全：每个流配一个 Scanner、串行喂入（一个流天然由单个 goroutine 转发）。
+// Not concurrency-safe: one Scanner per stream, fed serially (a stream is naturally forwarded by a single goroutine).
 type Scanner struct {
-	pending []byte   // 尚未以 \n 收尾的残行，留到下次 Feed 续接（解决半截帧）
-	event   string   // 当前事件累积的 event 字段
-	data    []string // 当前事件累积的 data 行
-	sawData bool     // 当前块是否出现过 data 行（决定空行是否派发）
+	pending []byte   // leftover line not yet terminated by \n, kept for the next Feed to continue (solves half-frames)
+	event   string   // the event field accumulated for the current event
+	data    []string // the data lines accumulated for the current event
+	sawData bool     // whether a data line appeared in the current block (decides whether a blank line dispatches)
 }
 
-// Feed 喂入一段新字节，返回本次能完整切出的所有帧。未以空行收尾的残余留在内部缓冲，
-// 等下次 Feed 续接。
+// Feed takes a new span of bytes and returns all frames that can be fully cut out this time. Any remainder not terminated by a blank line stays in the internal buffer,
+// waiting for the next Feed to continue.
 func (s *Scanner) Feed(p []byte) []Frame {
 	var frames []Frame
 	s.pending = append(s.pending, p...)
 	for {
 		i := bytes.IndexByte(s.pending, '\n')
 		if i < 0 {
-			break // 余下是半截行，留到下次
+			break // the rest is a half-line, kept for next time
 		}
 		line := s.pending[:i]
 		s.pending = s.pending[i+1:]
@@ -52,14 +52,14 @@ func (s *Scanner) Feed(p []byte) []Frame {
 	return frames
 }
 
-// Flush 在流结束时吐出末尾「未以空行收尾」的半帧（仅当已累积过 data）。
+// Flush emits the trailing half-frame "not terminated by a blank line" at stream end (only if data has been accumulated).
 //
-// 它**绝不合成结束事件**：漏 [DONE] / message_stop / finishReason 的流，Flush 后仍
-// 表现为「没有任何帧 IsEnd」，供代理判定为提交后失败。
+// It **never synthesizes an end event**: a stream missing [DONE] / message_stop / finishReason still
+// shows "no frame has IsEnd" after Flush, letting the proxy judge it as a post-commit failure.
 func (s *Scanner) Flush() []Frame {
 	var frames []Frame
 	if len(s.pending) > 0 {
-		// 末尾残行按字段行解析；若它恰好是空行（如 \r 结尾的截断流）会就地派发一帧，须接住。
+		// the trailing leftover line is parsed as a field line; if it happens to be a blank line (e.g. a stream truncated ending in \r) it dispatches a frame in place, which must be caught.
 		if f, ok := s.consume(s.pending); ok {
 			frames = append(frames, f)
 		}
@@ -71,9 +71,9 @@ func (s *Scanner) Flush() []Frame {
 	return frames
 }
 
-// consume 处理一行（已按 \n 切分、未去 \r）。空行触发派发，字段行累积到当前事件。
+// consume handles one line (already split on \n, \r not yet stripped). A blank line triggers dispatch; field lines accumulate into the current event.
 func (s *Scanner) consume(raw []byte) (Frame, bool) {
-	// 去尾部 \r，兼容 \r\n 行尾。
+	// strip trailing \r for \r\n line-ending compatibility.
 	if n := len(raw); n > 0 && raw[n-1] == '\r' {
 		raw = raw[:n-1]
 	}
@@ -81,7 +81,7 @@ func (s *Scanner) consume(raw []byte) (Frame, bool) {
 		return s.dispatch()
 	}
 	if raw[0] == ':' {
-		return Frame{}, false // 注释行
+		return Frame{}, false // comment line
 	}
 	field, value := splitField(raw)
 	switch field {
@@ -91,12 +91,12 @@ func (s *Scanner) consume(raw []byte) (Frame, bool) {
 		s.data = append(s.data, value)
 		s.sawData = true
 	}
-	// id / retry / 无冒号行：忽略。
+	// id / retry / lines without a colon: ignored.
 	return Frame{}, false
 }
 
-// dispatch 在空行处派发当前累积的事件并重置累加器。仅当本块至少出现过一个 data 行
-// 才产帧（符合 SSE：data 缓冲为空不派发 message）——注释块 / 纯 keep-alive 不产帧。
+// dispatch emits the currently accumulated event at a blank line and resets the accumulators. A frame is produced only if the block had at least one data line
+// (per SSE: an empty data buffer dispatches no message) — comment blocks / pure keep-alives produce no frame.
 func (s *Scanner) dispatch() (Frame, bool) {
 	if !s.sawData {
 		s.reset()
@@ -113,8 +113,8 @@ func (s *Scanner) reset() {
 	s.sawData = false
 }
 
-// splitField 把一行 SSE 字段拆成 field / value：取首个冒号前为 field，冒号后一个前导
-// 空格剥掉。无冒号时整行为 field、value 空（SSE 规范）。
+// splitField splits one SSE field line into field / value: everything before the first colon is field, one leading
+// space after the colon is stripped. With no colon the whole line is field and value is empty (per the SSE spec).
 func splitField(raw []byte) (field, value string) {
 	i := bytes.IndexByte(raw, ':')
 	if i < 0 {

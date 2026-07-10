@@ -5,14 +5,14 @@ import (
 	"github.com/getoptaris/optaris-core/settings"
 )
 
-// Config 是引擎的**全量配置快照**：分组 / 渠道 / 全局设置。引擎自身不持久化——使用方
-// 从自己的库 / 文件读出配置，经 New 或 LoadConfig 整份灌入；改配置时使用方自己存好、
-// 再把新的 Config 灌进来。引擎永远只持有内存里的一份，原子替换、立即生效、不影响在途请求。
+// Config is the engine's **full config snapshot**: groups / channels / global settings. The engine
+// itself persists nothing — the consumer reads config from its own store / files and loads it all in
+// via New or LoadConfig; when config changes the consumer saves it, then loads the new Config in. The engine only ever holds one in-memory copy: atomic replace, instant effect, in-flight requests unaffected.
 //
-// 注意：这里没有 API Key。「谁能调用、路由到哪个分组、记账给谁」是使用方的鉴权 / 租户
-// 职责，经每次请求的 RouteContext 注入，不进配置。
+// Note: there is no API Key here. "Who may call, which group to route to, who to bill" is the consumer's auth / tenancy
+// responsibility, injected per-request via RouteContext, not part of the config.
 type Config struct {
 	Groups   []model.Group
-	Channels []model.Channel // 渠道自带 BaseURL + 上游凭证 APIKey，转发必需
+	Channels []model.Channel // channels carry their own BaseURL + upstream credential APIKey, required for forwarding
 	Settings settings.Settings
 }

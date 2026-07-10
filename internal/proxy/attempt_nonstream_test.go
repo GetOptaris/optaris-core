@@ -9,8 +9,8 @@ import (
 	"github.com/getoptaris/optaris-core/model"
 )
 
-// TestAttemptNonStream_Normal：四格式正常非流式——返 200 完整 JSON → 透传、success、未提交
-// （非流式 Committed 恒 false，永远可安全重试）。
+// TestAttemptNonStream_Normal: normal non-streaming for all four formats — returns 200 with full JSON
+// → passed through, success, not committed (non-streaming Committed is always false, always safe to retry).
 func TestAttemptNonStream_Normal(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -33,22 +33,22 @@ func TestAttemptNonStream_Normal(t *testing.T) {
 			rec, res := run(in)
 
 			if !res.Success || res.Committed {
-				t.Fatalf("期望 success+未提交, got %+v", res)
+				t.Fatalf("expected success+not committed, got %+v", res)
 			}
 			if rec.Body.String() != tc.body {
-				t.Errorf("body 未原样透传, got %q 期望 %q", rec.Body.String(), tc.body)
+				t.Errorf("body not passed through verbatim, got %q want %q", rec.Body.String(), tc.body)
 			}
 			if rec.Header().Get("Content-Type") != "application/json" {
-				t.Errorf("Content-Type 未透传")
+				t.Errorf("Content-Type not passed through")
 			}
 			if m := in.Window.Metrics("ch_1", "m1"); !m.HasSuccess || m.SuccessRate != 1 {
-				t.Errorf("窗口成功率应为 1, got %+v", m)
+				t.Errorf("window success rate should be 1, got %+v", m)
 			}
 		})
 	}
 }
 
-// TestAttemptNonStream_Non200：响应码非 200 → status 失败、未提交。
+// TestAttemptNonStream_Non200: response code is not 200 → status failure, not committed.
 func TestAttemptNonStream_Non200(t *testing.T) {
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
@@ -57,19 +57,19 @@ func TestAttemptNonStream_Non200(t *testing.T) {
 	in := mkInput(srv.URL, model.FormatOpenAIChat, false, "/v1/chat/completions", "{}", nil)
 	_, res := run(in)
 	if res.Committed || res.Success || res.FailClass != failStatus {
-		t.Fatalf("期望 status+未提交, got %+v", res)
+		t.Fatalf("expected status+not committed, got %+v", res)
 	}
 }
 
-// TestAttemptNonStream_BadBody：200 但 body 不符合预期成功结构 → bad_body、未提交、可重试。
+// TestAttemptNonStream_BadBody: 200 but the body doesn't match the expected success structure → bad_body, not committed, retryable.
 func TestAttemptNonStream_BadBody(t *testing.T) {
 	cases := []struct {
 		name string
 		body string
 	}{
-		{"error_envelope", `{"error":{"message":"bad","type":"invalid"}}`}, // 200 + error 信封
-		{"missing_field", `{"id":"x","object":"chat.completion"}`},         // 缺 choices
-		{"truncated_json", `{"choices":[{"message":`},                      // 截断 JSON
+		{"error_envelope", `{"error":{"message":"bad","type":"invalid"}}`}, // 200 + error envelope
+		{"missing_field", `{"id":"x","object":"chat.completion"}`},         // missing choices
+		{"truncated_json", `{"choices":[{"message":`},                      // truncated JSON
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -80,17 +80,17 @@ func TestAttemptNonStream_BadBody(t *testing.T) {
 			in := mkInput(srv.URL, model.FormatOpenAIChat, false, "/v1/chat/completions", "{}", nil)
 			rec, res := run(in)
 			if res.Committed || res.Success || res.FailClass != failBadBody {
-				t.Fatalf("期望 bad_body+未提交, got %+v", res)
+				t.Fatalf("expected bad_body+not committed, got %+v", res)
 			}
 			if rec.Body.Len() != 0 {
-				t.Errorf("未通过校验不应透传给用户, got %q", rec.Body.String())
+				t.Errorf("must not pass through to the user when validation fails, got %q", rec.Body.String())
 			}
 		})
 	}
 }
 
-// TestAttemptNonStream_Oversize：上游响应体超上限 → oversize、未提交、可重试（而非 413）。
-// 把上限调成很小，mock 返超出它的 body。
+// TestAttemptNonStream_Oversize: upstream response body exceeds the limit → oversize, not committed, retryable (not 413).
+// Set the limit very small and have the mock return a body larger than it.
 func TestAttemptNonStream_Oversize(t *testing.T) {
 	big := `{"choices":[{"message":{"content":"` + strings.Repeat("x", 200) + `"}}]}`
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
@@ -98,13 +98,13 @@ func TestAttemptNonStream_Oversize(t *testing.T) {
 		_, _ = io.WriteString(w, big)
 	})
 	in := mkInput(srv.URL, model.FormatOpenAIChat, false, "/v1/chat/completions", "{}", nil)
-	in.Settings.MaxResponseBodyBytes = 50 // 远小于 body
+	in.Settings.MaxResponseBodyBytes = 50 // far smaller than body
 
 	rec, res := run(in)
 	if res.Committed || res.Success || res.FailClass != failOversize {
-		t.Fatalf("期望 oversize+未提交, got %+v", res)
+		t.Fatalf("expected oversize+not committed, got %+v", res)
 	}
 	if rec.Body.Len() != 0 {
-		t.Errorf("超限不应透传, got %q", rec.Body.String())
+		t.Errorf("over-limit must not pass through, got %q", rec.Body.String())
 	}
 }

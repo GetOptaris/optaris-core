@@ -4,21 +4,24 @@ import (
 	"github.com/getoptaris/optaris-core/model"
 )
 
-// Snapshot 是配置类数据的一份**不可变内存快照**，带好供热路径 O(1) 查询的索引。
+// Snapshot is an **immutable in-memory snapshot** of config-type data, carrying indexes
+// ready for O(1) hot-path lookups.
 //
-// 不可变 = 一旦由 buildSnapshot 造出便不再改动；要变更配置只能造一份全新的
-// Snapshot 并由 Cache 用原子指针整体替换（见 cache.go）。因此持有某个 *Snapshot
-// 的在途请求始终看到一致的视图，不受后续 Replace 影响。
+// Immutable = once built by buildSnapshot it is never modified again; changing the config
+// can only be done by building a brand-new Snapshot and having Cache replace the pointer
+// atomically (see cache.go). Hence an in-flight request holding a given *Snapshot always
+// sees a consistent view, unaffected by later Replace calls.
 //
-// 字段全部小写不导出：外部只能经下方只读访问器读取，杜绝调用方原地修改而破坏
-// 「不可变」契约。引擎无 API Key 概念，故快照只索引渠道与分组。
+// All fields are lowercase and unexported: the outside can only read via the read-only
+// accessors below, preventing callers from mutating in place and breaking the "immutable"
+// contract. The engine has no notion of API keys, so the snapshot only indexes channels and groups.
 type Snapshot struct {
 	channels map[string]*model.Channel // by ch_ id
-	groups   map[string]*model.Group   // by grp_ id（含其 ChannelIDs 列表）
+	groups   map[string]*model.Group   // by grp_ id (including its ChannelIDs list)
 }
 
-// emptySnapshot 造一份各索引非 nil 的空快照，供 Cache 在首次 Replace 之前占位
-// （保证 Current() 永不返回 nil）。
+// emptySnapshot builds an empty snapshot with each index non-nil, for Cache to use as a
+// placeholder before the first Replace (guaranteeing Current() never returns nil).
 func emptySnapshot() *Snapshot {
 	return &Snapshot{
 		channels: map[string]*model.Channel{},
@@ -26,14 +29,16 @@ func emptySnapshot() *Snapshot {
 	}
 }
 
-// buildSnapshot 把整份渠道 / 分组数据摊平成带索引的快照。
+// buildSnapshot flattens the whole channel / group dataset into an indexed snapshot.
 //
-// 关键：每个元素都取**独立副本**再取址（ch := channels[i]; m[ch.ID] = &ch），
-// 使本快照持有的是与入参各自独立的**顶层结构体**。注意这是浅拷贝：切片字段
-// （Channel.Models、Group.ChannelIDs）的底层数组仍与本次入参共享——但入参来自
-// 使用方每次 LoadConfig 传入、即用即弃，故两份不同快照之间永不别名。
-// 前提：访问器返回的指针**只读**（见下方注释）；若调用方原地改写切片字段，会越过
-// 这层浅拷贝破坏不可变契约。
+// Key point: each element is taken as an **independent copy** and then addressed
+// (ch := channels[i]; m[ch.ID] = &ch), so this snapshot holds **top-level structs** that
+// are independent from the arguments. Note this is a shallow copy: the backing arrays of
+// slice fields (Channel.Models, Group.ChannelIDs) are still shared with the arguments —
+// but the arguments come from the consumer's per-LoadConfig call and are used then discarded,
+// so two different snapshots never alias each other. Precondition: the pointers returned by
+// the accessors are **read-only** (see the comment below); if a caller mutates a slice field
+// in place, it bypasses this shallow copy and breaks the immutability contract.
 func buildSnapshot(channels []model.Channel, groups []model.Group) *Snapshot {
 	s := &Snapshot{
 		channels: make(map[string]*model.Channel, len(channels)),
@@ -50,22 +55,24 @@ func buildSnapshot(channels []model.Channel, groups []model.Group) *Snapshot {
 	return s
 }
 
-// 以下访问器返回的指针指向快照内部的不可变对象，**调用方只读、禁止修改**
-// （前端类比：把它当成 React state 里的值，读而不改）。
+// The pointers returned by the accessors below point at the snapshot's internal immutable
+// objects, **read-only for callers, mutation forbidden** (frontend analogy: treat it like a
+// value in React state, read but don't mutate).
 
-// Channel 按 ch_ id 查渠道。
+// Channel looks up a channel by ch_ id.
 func (s *Snapshot) Channel(id string) (*model.Channel, bool) {
 	ch, ok := s.channels[id]
 	return ch, ok
 }
 
-// Group 按 grp_ id 查分组。
+// Group looks up a group by grp_ id.
 func (s *Snapshot) Group(id string) (*model.Group, bool) {
 	g, ok := s.groups[id]
 	return g, ok
 }
 
-// Channels 返回全部渠道（供 Snapshot() 回取配置用）。顺序不保证——map 遍历序。
+// Channels returns all channels (for Snapshot() to read the config back). Order is not
+// guaranteed — map iteration order.
 func (s *Snapshot) Channels() []*model.Channel {
 	out := make([]*model.Channel, 0, len(s.channels))
 	for _, ch := range s.channels {
@@ -74,7 +81,7 @@ func (s *Snapshot) Channels() []*model.Channel {
 	return out
 }
 
-// Groups 返回全部分组（供 Snapshot() 回取配置用）。顺序不保证。
+// Groups returns all groups (for Snapshot() to read the config back). Order is not guaranteed.
 func (s *Snapshot) Groups() []*model.Group {
 	out := make([]*model.Group, 0, len(s.groups))
 	for _, g := range s.groups {

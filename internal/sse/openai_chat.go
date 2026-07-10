@@ -5,13 +5,13 @@ import (
 	"strings"
 )
 
-// openAIChatClassifier 实现 OpenAI Chat Completions 流的分类。该格式无 event: 字段，
-// 全是 `data: {json}`，末尾 `data: [DONE]`。
+// openAIChatClassifier classifies the OpenAI Chat Completions stream. This format has no event: field —
+// it is all `data: {json}`, ending with `data: [DONE]`.
 //
-//	开始   : 第一个含非空 delta 的 chunk（可能只是 role delta）
-//	含内容 : delta 含非空 content / reasoning_content / reasoning 或 tool_calls
-//	结束   : data: [DONE]
-//	usage  : 顶层 usage 非 null 的 chunk（include_usage 末 chunk，choices 常为空）
+//	start   : first chunk with a non-empty delta (may be just a role delta)
+//	content : delta has a non-empty content / reasoning_content / reasoning or tool_calls
+//	end     : data: [DONE]
+//	usage   : chunk whose top-level usage is non-null (the include_usage last chunk; choices is usually empty)
 type openAIChatClassifier struct{}
 
 type openAIChatChunk struct {
@@ -23,8 +23,8 @@ type openAIChatChunk struct {
 
 type openAIChatDelta struct {
 	Content          *string         `json:"content"`
-	ReasoningContent *string         `json:"reasoning_content"` // DeepSeek-R1 等推理模型的思维链增量
-	Reasoning        *string         `json:"reasoning"`         // OpenRouter 等对同一字段的别名
+	ReasoningContent *string         `json:"reasoning_content"` // chain-of-thought delta from reasoning models like DeepSeek-R1
+	Reasoning        *string         `json:"reasoning"`         // alias for the same field used by OpenRouter and others
 	ToolCalls        json.RawMessage `json:"tool_calls"`
 }
 
@@ -37,28 +37,28 @@ func (openAIChatClassifier) Classify(frame Frame, state *ParseState) Classificat
 
 	var chunk openAIChatChunk
 	if json.Unmarshal([]byte(frame.Data), &chunk) != nil {
-		return c // 解析失败：全 false，不推进 state
+		return c // parse failed: all false, does not advance state
 	}
 
-	// usage 可与内容同 chunk，也可单独成 chunk；先判定。
+	// usage may share a chunk with content or stand alone; judge it first.
 	if jsonPresent(chunk.Usage) {
 		c.Usage = rawUsage(frame.Data)
 	}
 
-	// include_usage 的末 usage chunk choices 为 []，先判空防越界。
+	// The include_usage last usage chunk has choices == []; check empty first to avoid out-of-range.
 	if len(chunk.Choices) == 0 {
 		return c
 	}
 	delta := chunk.Choices[0].Delta
 	if !jsonPresent(delta) {
-		return c // 无 delta（如纯 finish_reason 收尾 chunk）
+		return c // no delta (e.g. a pure finish_reason closing chunk)
 	}
 
-	markStart(&c, state) // 含 delta 即开始事件（首次）
+	markStart(&c, state) // carrying a delta means the start event (first time)
 	var d openAIChatDelta
 	if json.Unmarshal(delta, &d) == nil {
-		// content / 推理增量 / tool_calls 任一非空都算「真正含内容」，与 Claude 把
-		// thinking_delta 计为内容保持一致——否则推理模型的首 token 计时会偏晚。
+		// content / reasoning delta / tool_calls — any non-empty one counts as "truly carrying content", consistent with how Claude
+		// treats thinking_delta as content — otherwise first-token timing for reasoning models would be skewed late.
 		if nonEmpty(d.Content) || nonEmpty(d.ReasoningContent) || nonEmpty(d.Reasoning) || jsonPresent(d.ToolCalls) {
 			markContent(&c, state)
 		}

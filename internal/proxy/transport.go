@@ -1,9 +1,9 @@
-// Package proxy 实现「对单个上游的一次直通尝试」：同格式转发（目标 URL 拼接、仅替换鉴权
-// 头、请求体重放）、按协议在上游原生格式上做失败判定与提交线判定、首 token 计时、
-// T1/T2/非流式超时，并把首 token / 成功率样本喂入路由统计窗口。
+// Package proxy implements "a single pass-through attempt against one upstream": same-format forwarding (target URL assembly, replacing only the auth
+// header, request-body replay), failure and commit-line decisions on the upstream's native format per protocol, first-token timing,
+// T1/T2/non-streaming timeouts, and feeds first-token / success-rate samples into the routing stats window.
 //
-// 本包只打**一个**上游、不重试不换上游——把「一次尝试」封装成 Attempt，供失败转移编排循环
-// 复用、usage / 输出速度提取接入、用 AttemptResult 填事件尝试列表。
+// This package hits only **one** upstream, with no retry and no upstream switching — it wraps "one attempt" as Attempt, for the failover orchestration loop
+// to reuse, for usage / output-speed extraction to plug into, and to fill the event attempt list via AttemptResult.
 package proxy
 
 import (
@@ -12,11 +12,11 @@ import (
 	"time"
 )
 
-// sharedTransport / sharedClient 是进程内共享的一份连接池。连接层超时**写死、不进设置接口**，
-// 具体为：拨号 10s、TLS 握手 10s、每 host 最大空闲连接 64、空闲连接 90s。
+// sharedTransport / sharedClient are a single process-wide connection pool. The connection-layer timeouts are **hard-coded, not exposed in the settings interface**,
+// specifically: dial 10s, TLS handshake 10s, max idle conns per host 64, idle conn 90s.
 //
-// 故意**不设** Client.Timeout：T1/T2/非流式响应超时由 Attempt 用 select+time.After 自管；
-// client 级总超时会把长流式响应一刀切断。
+// Client.Timeout is **deliberately unset**: T1/T2/non-streaming response timeouts are managed by Attempt with select+time.After;
+// a client-level overall timeout would cut off a long streaming response outright.
 var sharedTransport = &http.Transport{
 	Proxy: http.ProxyFromEnvironment,
 	DialContext: (&net.Dialer{

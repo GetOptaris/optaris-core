@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// fakeClock 是可推进的假时钟，驱动 TTL 过期 / 续期的确定性验证（并发安全，供 -race 用例）。
+// fakeClock is an advanceable fake clock, driving deterministic verification of TTL expiry / renewal (concurrency-safe, for -race cases).
 type fakeClock struct {
 	mu sync.Mutex
 	t  time.Time
@@ -33,7 +33,7 @@ func TestMemory_BindThenLookupHit(t *testing.T) {
 
 	got, ok := m.Lookup("grp_1", "sess_a")
 	if !ok || got != "ch_x" {
-		t.Fatalf("命中绑定: got=%q ok=%v，期望 ch_x/true", got, ok)
+		t.Fatalf("binding hit: got=%q ok=%v, want ch_x/true", got, ok)
 	}
 }
 
@@ -41,7 +41,7 @@ func TestMemory_LookupUnboundMiss(t *testing.T) {
 	m := NewMemory(100, (&fakeClock{t: time.Unix(0, 0)}).now)
 
 	if got, ok := m.Lookup("grp_1", "nope"); ok {
-		t.Fatalf("未绑定应 miss，却得 got=%q ok=%v", got, ok)
+		t.Fatalf("an unbound key should miss, but got got=%q ok=%v", got, ok)
 	}
 }
 
@@ -51,7 +51,7 @@ func TestMemory_DifferentGroupSameSessionIsolated(t *testing.T) {
 	m.Bind("grp_1", "sess_a", "ch_x", time.Minute)
 
 	if _, ok := m.Lookup("grp_2", "sess_a"); ok {
-		t.Fatal("同 session 不同分组应隔离（复合 key），却命中了")
+		t.Fatal("the same session in different groups should be isolated (composite key), but it hit")
 	}
 }
 
@@ -61,10 +61,10 @@ func TestMemory_TTLExpiry(t *testing.T) {
 
 	m.Bind("grp_1", "sess_a", "ch_x", 10*time.Minute)
 
-	// 恰好到期：now == expireAt 即视为过期（与 Cooldown 的 now >= until 一致）。
+	// Exactly at expiry: now == expireAt counts as expired (consistent with Cooldown's now >= until).
 	clk.advance(10 * time.Minute)
 	if _, ok := m.Lookup("grp_1", "sess_a"); ok {
-		t.Fatal("到期时刻应判为过期 miss")
+		t.Fatal("the expiry moment should be judged an expired miss")
 	}
 }
 
@@ -73,13 +73,13 @@ func TestMemory_BindRenews(t *testing.T) {
 	m := NewMemory(100, clk.now)
 
 	m.Bind("grp_1", "sess_a", "ch_x", 10*time.Minute)
-	clk.advance(6 * time.Minute) // 原到期在 10min
+	clk.advance(6 * time.Minute) // original expiry was at 10min
 	m.Bind("grp_1", "sess_a", "ch_x", 10*time.Minute)
 
-	// 越过原到期点（10min），但在续期后的新窗口（6+10=16min）内 → 仍命中。
+	// Past the original expiry point (10min), but within the renewed window (6+10=16min) → still a hit.
 	clk.advance(5 * time.Minute) // now=11min
 	if _, ok := m.Lookup("grp_1", "sess_a"); !ok {
-		t.Fatal("续期后越过原到期点应仍命中")
+		t.Fatal("after renewal, passing the original expiry point should still hit")
 	}
 }
 
@@ -88,15 +88,15 @@ func TestMemory_EvictionRespectsMaxEntries(t *testing.T) {
 	const max = 8
 	m := NewMemory(max, clk.now)
 
-	// 写入远超上限的不同 key（长 TTL，避免过期混淆淘汰路径）。
+	// Write far more distinct keys than the cap (long TTL, to keep expiry from muddling the eviction path).
 	for i := 0; i < max*5; i++ {
 		m.Bind("grp_1", fmt.Sprintf("sess_%d", i), "ch_x", time.Hour)
 		if n := m.size(); n > max {
-			t.Fatalf("第 %d 次写入后条目数 %d 超上限 %d", i, n, max)
+			t.Fatalf("after write #%d the entry count %d exceeds the cap %d", i, n, max)
 		}
 	}
 	if n := m.size(); n != max {
-		t.Fatalf("写满后应恰好为上限 %d，实得 %d", max, n)
+		t.Fatalf("after filling up it should be exactly the cap %d, got %d", max, n)
 	}
 }
 
@@ -105,16 +105,16 @@ func TestMemory_EvictionPrefersExpired(t *testing.T) {
 	const max = 4
 	m := NewMemory(max, clk.now)
 
-	// 填满短 TTL 条目。
+	// Fill up with short-TTL entries.
 	for i := 0; i < max; i++ {
 		m.Bind("grp_1", fmt.Sprintf("old_%d", i), "ch_x", time.Minute)
 	}
-	clk.advance(2 * time.Minute) // 全部过期
+	clk.advance(2 * time.Minute) // all expired
 
-	// 再写一个新 key：evictIfFull 应优先回收过期项腾位，新 key 命中。
+	// Write one more new key: evictIfFull should reclaim expired entries first to free a slot, and the new key hits.
 	m.Bind("grp_1", "fresh", "ch_y", time.Hour)
 	if got, ok := m.Lookup("grp_1", "fresh"); !ok || got != "ch_y" {
-		t.Fatalf("新写入的 fresh 应命中: got=%q ok=%v", got, ok)
+		t.Fatalf("the newly written fresh should hit: got=%q ok=%v", got, ok)
 	}
 }
 
@@ -140,7 +140,7 @@ func TestMemory_ConcurrentBindLookup(t *testing.T) {
 	wg.Wait()
 }
 
-// size 返回当前条目数（测试辅助，持锁读）。
+// size returns the current entry count (test helper, reads under lock).
 func (m *Memory) size() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()

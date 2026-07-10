@@ -1,14 +1,14 @@
-// Package optaris 是一个纯转发的 LLM API 路由引擎，作为库嵌入使用方的网关。
+// Package optaris is a pure-forwarding LLM API routing engine, embedded as a library in the consumer's gateway.
 //
-// 三条纪律：
-//   - **零存储**：只持有内存里的配置快照，经 New / LoadConfig 灌入、Snapshot 取出；
-//     持久化（sqlite / redis / 文件 / 无）全交给使用方。
-//   - **零鉴权 / 零租户**：不认识 API Key，也不认识「用户」。每次请求路由到哪个分组由
-//     使用方经 RouteContext 注入；「谁在消费」纯在使用方侧，靠可选的 RequestID 关联回 OnEvent。
-//   - **纯观测**：请求生命周期各阶段经 OnEvent 同步冒出（含原文抓包），引擎自身不落盘。
+// Three disciplines:
+//   - **Zero storage**: only holds an in-memory config snapshot, loaded via New / LoadConfig and read back via Snapshot;
+//     persistence (sqlite / redis / file / none) is entirely the consumer's job.
+//   - **Zero auth / zero tenancy**: knows nothing about API Keys, nor about "users". Which group each request routes to is
+//     injected by the consumer via RouteContext; "who is consuming" lives entirely on the consumer side, correlated back through the optional RequestID to OnEvent.
+//   - **Pure observability**: request-lifecycle stages surface synchronously through OnEvent (including raw capture); the engine itself persists nothing.
 //
-// 数据面：每种入站格式一个 http.Handler（见 *Handler 方法），使用方挂到自己的 mux 上、
-// 外面套自己的鉴权中间件。
+// Data plane: one http.Handler per inbound format (see the *Handler methods); the consumer mounts them on its own mux,
+// wrapping them with its own auth middleware.
 package optaris
 
 import (
@@ -24,12 +24,12 @@ import (
 )
 
 const (
-	affinityMaxEntries = 100_000 // 会话亲和账本上限（惰性过期 + 上限兜底，无后台 GC）
-	statsBuckets       = 60      // 统计滑窗分桶数（桶宽 = StatsWindow / 60）
+	affinityMaxEntries = 100_000 // session-affinity ledger cap (lazy expiry + cap as a backstop, no background GC)
+	statsBuckets       = 60      // number of buckets in the stats sliding window (bucket width = StatsWindow / 60)
 )
 
-// Engine 是引擎实例，持有配置快照与运行时统计。构造后即可挂 Handler 处理请求；
-// LoadConfig 可随时热更新配置，不影响在途请求。
+// Engine is the engine instance, holding the config snapshot and runtime stats. Once constructed, mount its Handlers to serve requests;
+// LoadConfig can hot-reload the config at any time without affecting in-flight requests.
 type Engine struct {
 	cache    *cache.Cache
 	settings *settingsHolder
@@ -39,12 +39,12 @@ type Engine struct {
 	now      func() time.Time
 	hooks    Hooks
 
-	mu   sync.RWMutex // 保护 subs 的注册与快照读取
+	mu   sync.RWMutex // guards subs registration and snapshot reads
 	subs []func(Event)
 }
 
-// New 用一份初始配置构造引擎。统计滑窗的桶宽在此按 initial.Settings.StatsWindow **一次性
-// 固定**（之后 LoadConfig 改设置不重建滑窗，避免清空已积累的样本）。
+// New constructs the engine from an initial config. The stats sliding window's bucket width is **fixed once** here from
+// initial.Settings.StatsWindow (a later LoadConfig changing settings does not rebuild the window, to avoid clearing accumulated samples).
 func New(initial Config, opts ...Option) *Engine {
 	o := options{now: time.Now}
 	for _, opt := range opts {
@@ -68,14 +68,14 @@ func New(initial Config, opts ...Option) *Engine {
 	return e
 }
 
-// LoadConfig 用一份全新配置原子替换当前快照。后续请求立即生效，在途请求不受影响。
-// 统计滑窗桶宽不随之重建（见 New）。
+// LoadConfig atomically replaces the current snapshot with a brand-new config. Subsequent requests take effect immediately, in-flight requests are unaffected.
+// The stats window's bucket width is not rebuilt along with it (see New).
 func (e *Engine) LoadConfig(c Config) {
 	e.cache.Replace(c.Channels, c.Groups)
 	e.settings.Replace(c.Settings)
 }
 
-// Snapshot 取回当前配置（供使用方持久化）。渠道 / 分组顺序不保证。
+// Snapshot reads back the current config (for the consumer to persist). Channel / group order is not guaranteed.
 func (e *Engine) Snapshot() Config {
 	snap := e.cache.Current()
 	chPtrs := snap.Channels()
@@ -91,8 +91,8 @@ func (e *Engine) Snapshot() Config {
 	return Config{Channels: channels, Groups: groups, Settings: e.settings.Current()}
 }
 
-// OnEvent 注册一个生命周期订阅者。回调在请求 goroutine 内**同步**调用、引擎会 recover
-// panic；订阅者应保持**非阻塞**（要落盘就入队后立即返回）。可注册多个，按注册序调用。
+// OnEvent registers a lifecycle subscriber. The callback is invoked **synchronously** within the request goroutine and the engine recovers
+// panics; subscribers should stay **non-blocking** (to persist, enqueue and return immediately). Multiple may be registered, invoked in registration order.
 func (e *Engine) OnEvent(fn func(Event)) {
 	if fn == nil {
 		return
@@ -102,8 +102,8 @@ func (e *Engine) OnEvent(fn func(Event)) {
 	e.subs = append(e.subs, fn)
 }
 
-// settingsHolder 持有全局设置的原子快照。Settings 是值类型，用 atomic.Pointer 存其地址，
-// 读 Current() 无锁取值拷贝，写 Replace 原子换指针。
+// settingsHolder holds an atomic snapshot of the global settings. Settings is a value type, stored by address via atomic.Pointer:
+// reading Current() takes a lock-free value copy, writing Replace atomically swaps the pointer.
 type settingsHolder struct {
 	p atomic.Pointer[settings.Settings]
 }
@@ -114,8 +114,8 @@ func newSettingsHolder(s settings.Settings) *settingsHolder {
 	return h
 }
 
-// Current 返回当前设置的值拷贝（热路径在请求入口取一次、整生命周期复用）。
+// Current returns a value copy of the current settings (the hot path reads it once at the request entry and reuses it for the whole lifecycle).
 func (h *settingsHolder) Current() settings.Settings { return *h.p.Load() }
 
-// Replace 原子替换当前设置。
+// Replace atomically replaces the current settings.
 func (h *settingsHolder) Replace(s settings.Settings) { h.p.Store(&s) }

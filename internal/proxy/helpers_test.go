@@ -12,7 +12,7 @@ import (
 	"github.com/getoptaris/optaris-core/settings"
 )
 
-// reqSnapshot 是 mock 上游收到的请求要素快照（无锁值，供测试断言）。
+// reqSnapshot is a snapshot of the request elements the mock upstream received (a lock-free value, for test assertions).
 type reqSnapshot struct {
 	method   string
 	path     string
@@ -20,7 +20,7 @@ type reqSnapshot struct {
 	header   http.Header
 }
 
-// captured 在 mock 上游 handler 里记录收到的请求；用锁保护，供 -race 下跨 goroutine 安全读取。
+// captured records the received request inside the mock upstream handler; lock-protected for safe cross-goroutine reads under -race.
 type captured struct {
 	mu   sync.Mutex
 	snap reqSnapshot
@@ -38,7 +38,7 @@ func (c *captured) load() reqSnapshot {
 	return c.snap
 }
 
-// mockUpstream 起一个 httptest.Server，先记录收到的请求，再交给 fn 产出响应。
+// mockUpstream starts an httptest.Server that first records the received request, then hands off to fn to produce the response.
 func mockUpstream(t testingTB, fn http.HandlerFunc) (*httptest.Server, *captured) {
 	cap := &captured{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -49,20 +49,20 @@ func mockUpstream(t testingTB, fn http.HandlerFunc) (*httptest.Server, *captured
 	return srv, cap
 }
 
-// testingTB 是 *testing.T 中本文件用到的子集（便于 helper 复用）。
+// testingTB is the subset of *testing.T this file uses (to ease helper reuse).
 type testingTB interface {
 	Cleanup(func())
 	Helper()
 	Fatalf(string, ...any)
 }
 
-// testSettings 返回默认设置（T1/T2=60s、非流式=4m、响应体上限 20MB）。测试按需覆盖超时 / 上限。
+// testSettings returns the default settings (T1/T2=60s, non-streaming=4m, response-body cap 20MB). Tests override timeouts / caps as needed.
 func testSettings() settings.Settings { return settings.Default() }
 
-// newWindow 起一份真实统计窗口（默认 10m/60 桶），供断言样本是否被记录。
+// newWindow starts a real stats window (default 10m/60 buckets), for asserting whether samples were recorded.
 func newWindow() *stats.Window { return stats.NewWindow(10*time.Minute, 60, time.Now) }
 
-// mkInput 组装一次尝试的输入：渠道 BaseURL 指向 mock 上游，Original 用给定 target/headers/body。
+// mkInput assembles the input for one attempt: the channel BaseURL points at the mock upstream, Original uses the given target/headers/body.
 func mkInput(srvURL string, format model.Format, stream bool, target, body string, hdr map[string]string) Input {
 	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
 	for k, v := range hdr {
@@ -80,26 +80,26 @@ func mkInput(srvURL string, format model.Format, stream bool, target, body strin
 	}
 }
 
-// flush 把 w 断言成 Flusher 并刷新（mock 上游用，制造边收边发的流）。
+// flush asserts w to a Flusher and flushes (used by the mock upstream to produce a receive-as-you-send stream).
 func flush(w http.ResponseWriter) {
 	if f, ok := w.(http.Flusher); ok {
 		f.Flush()
 	}
 }
 
-// run 用一个 recorder 跑一次 Attempt（ctx 取自 in.Original，默认 background）。
+// run runs one Attempt with a recorder (ctx taken from in.Original, background by default).
 func run(in Input) (*httptest.ResponseRecorder, AttemptResult) {
 	rec := httptest.NewRecorder()
 	res := Attempt(in.Original.Context(), rec, in)
 	return rec, res
 }
 
-// ms 把毫秒数包装成 settings.Duration。
+// ms wraps a millisecond count into settings.Duration.
 func ms(n int) settings.Duration { return settings.Duration(time.Duration(n) * time.Millisecond) }
 
-// ---- 四格式的样本帧（与 internal/sse 各 classifier 判定对齐）----
+// ---- Sample frames for the four formats (aligned with each classifier's decisions in internal/sse) ----
 
-// 每个返回 [开始, 内容, 结束] 三帧文本（已含 SSE 收尾空行）。
+// Each returns the three frame texts [start, content, end] (with the SSE trailing blank line included).
 func framesOpenAIChat() (start, content, end string) {
 	return `data: {"choices":[{"delta":{"role":"assistant"}}]}` + "\n\n",
 		`data: {"choices":[{"delta":{"content":"hi"}}]}` + "\n\n",
@@ -118,13 +118,13 @@ func framesOpenAIResponses() (start, content, end string) {
 		"event: response.completed\n" + `data: {"type":"response.completed","response":{"usage":{"output_tokens":1}}}` + "\n\n"
 }
 
-// Gemini 首个真实 chunk 即开始事件且常含内容；这里拆成「仅含内容的开始 chunk」+「再一个内容
-// chunk」+「带 finishReason 的结束 chunk」，便于制造 firstContentAt<lastContentAt。
+// Gemini's first real chunk is the start event and often carries content; here it's split into "a start chunk with content only" + "another content
+// chunk" + "an end chunk with finishReason", to make firstContentAt<lastContentAt.
 func framesGemini() (start, content, end string) {
 	return `data: {"candidates":[{"content":{"parts":[{"text":"a"}]}}]}` + "\n\n",
 		`data: {"candidates":[{"content":{"parts":[{"text":"b"}]}}]}` + "\n\n",
 		`data: {"candidates":[{"content":{"parts":[{"text":""}]},"finishReason":"STOP"}]}` + "\n\n"
 }
 
-// claudePing 是一帧 Claude ping（Ignore），用于验证 ping 不参与判定 / 不重置 T2。
+// claudePing is one Claude ping frame (Ignore), used to verify ping does not participate in decisions / does not reset T2.
 const claudePing = "event: ping\ndata: {\"type\":\"ping\"}\n\n"

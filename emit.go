@@ -6,18 +6,18 @@ import (
 	"github.com/getoptaris/optaris-core/settings"
 )
 
-// hasSubscribers 报告是否有 OnEvent 订阅者。抓包采集据此决定是否武装（无人订阅则不采集）。
+// hasSubscribers reports whether there are any OnEvent subscribers. Capture uses this to decide whether to arm (no subscribers means no capture).
 func (e *Engine) hasSubscribers() bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return len(e.subs) > 0
 }
 
-// emit 把一条 Event 同步派发给所有订阅者，逐个 recover panic——一个坏订阅者不该拖垮请求。
-// 订阅者应保持非阻塞（要落盘就入队后立即返回）。
+// emit dispatches one Event synchronously to all subscribers, recovering panics one by one — a bad subscriber shouldn't drag the request down.
+// Subscribers should stay non-blocking (to persist, enqueue and return immediately).
 func (e *Engine) emit(ev Event) {
 	e.mu.RLock()
-	subs := e.subs // 复制切片头；OnEvent 的 append 在写锁下进行，这里读一致视图
+	subs := e.subs // copy the slice header; OnEvent's append happens under the write lock, so we read a consistent view here
 	e.mu.RUnlock()
 	for _, fn := range subs {
 		func() {
@@ -27,7 +27,7 @@ func (e *Engine) emit(ev Event) {
 	}
 }
 
-// base 用请求级公共字段填一条某阶段的 Event。
+// base fills one stage's Event with the request-level common fields.
 func (st *requestState) base(phase Phase, ev *Engine) Event {
 	return Event{
 		Phase:     phase,
@@ -84,7 +84,7 @@ func (e *Engine) emitFailover(st *requestState, cooled *model.Channel) {
 	e.emit(ev)
 }
 
-// emitCompleted 由 serve 的 defer 调用（响应已写完后），冒 Completed 汇总事件并组装抓包。
+// emitCompleted is called by serve's defer (after the response is fully written), firing the Completed summary event and assembling the capture.
 func (e *Engine) emitCompleted(st *requestState) {
 	ev := st.base(PhaseCompleted, e)
 	ev.Outcome = st.outcome
@@ -94,8 +94,8 @@ func (e *Engine) emitCompleted(st *requestState) {
 	e.emit(ev)
 }
 
-// buildCapture 把采集到的原始头体组装成公开的 CaptureData（头打码、body 明文）。抓包未武装、
-// 或 failed_only 模式下本请求不值得记录时返回 nil。
+// buildCapture assembles the collected raw headers/bodies into the public CaptureData (headers redacted, body plaintext). Returns nil when capture wasn't armed,
+// or when this request isn't worth recording under failed_only mode.
 func (e *Engine) buildCapture(st *requestState) *CaptureData {
 	if !st.capture {
 		return nil
@@ -104,7 +104,7 @@ func (e *Engine) buildCapture(st *requestState) *CaptureData {
 		return nil
 	}
 	cd := &CaptureData{
-		ReqHeaders:          redactHeader(st.reqHeaders), // A 头含用户 sk-，打码
+		ReqHeaders:          redactHeader(st.reqHeaders), // A headers contain the user's sk-, redact
 		ReqBody:             st.reqBody,
 		StrippedUsage:       st.strippedUsage,
 		CommittedThenFailed: st.committedThenFailed,
@@ -112,14 +112,14 @@ func (e *Engine) buildCapture(st *requestState) *CaptureData {
 	for i, c := range st.captures {
 		ac := AttemptCapture{
 			UpstreamURL:       redactURLKey(c.UpstreamURL),
-			ReqHeaders:        redactHeader(c.ReqHeaders), // B 请求头含上游 key，打码
+			ReqHeaders:        redactHeader(c.ReqHeaders), // B request headers contain the upstream key, redact
 			ReqBody:           c.ReqBody,
 			RespStatus:        c.RespStatus,
-			RespHeaders:       c.RespHeaders, // C 响应头一般无密钥，不打码
+			RespHeaders:       c.RespHeaders, // C response headers usually carry no secrets, not redacted
 			RespBody:          c.RespBody,
 			RespBodyTruncated: c.RespBodyTruncated,
 		}
-		if i < len(st.attempts) { // 与 attempts 平行、同序；防御对齐
+		if i < len(st.attempts) { // parallel to and in the same order as attempts; defensive alignment
 			ac.ChannelID = st.attempts[i].channelID
 			ac.Model = st.attempts[i].model
 			ac.Success = st.attempts[i].success
@@ -131,8 +131,8 @@ func (e *Engine) buildCapture(st *requestState) *CaptureData {
 	return cd
 }
 
-// captureWorthRecording 判定 failed_only 模式下本请求是否值得记录：非 success 收尾记；或任一
-// 尝试失败（换上游后成功也记，便于对比）记；全程一次成功不记。
+// captureWorthRecording decides whether this request is worth recording under failed_only mode: record if it ends non-success; or if any
+// attempt failed (record even when it later succeeds on another upstream, for comparison); don't record a clean one-shot success.
 func captureWorthRecording(st *requestState) bool {
 	if st.outcome != outcomeSuccess {
 		return true

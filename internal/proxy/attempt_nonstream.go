@@ -9,11 +9,13 @@ import (
 	"github.com/getoptaris/optaris-core/usage"
 )
 
-// attemptNonStream 处理非流式尝试：等完整 body（响应超时 + LimitReader 限到非流式响应体上限）
-// → 解析校验「预期成功结构」→ 校验通过才透传给用户。非流式拿到完整 body 前不输出给用户，
-// 永远可安全重试（Committed 恒 false）。
+// attemptNonStream handles a non-streaming attempt: wait for the full body (response timeout +
+// LimitReader capped at the non-streaming response body limit) → parse and validate against the
+// "expected success structure" → only pass through to the user if validation passes. Non-streaming
+// outputs nothing to the user before it has the full body, so it is always safe to retry
+// (Committed is always false).
 func attemptNonStream(ctx context.Context, w http.ResponseWriter, in Input) (res AttemptResult) {
-	// 抓包（仅 in.Capture 开启）：命名返回值 + defer 收口，覆盖所有 return 路径。
+	// Capture (only when in.Capture is on): named return value + defer to close over all return paths.
 	var ac *AttemptCapture
 	if in.Capture {
 		ac = &AttemptCapture{}
@@ -51,7 +53,7 @@ func attemptNonStream(ctx context.Context, w http.ResponseWriter, in Input) (res
 
 	if resp.StatusCode != http.StatusOK {
 		if ac != nil {
-			// 抓包：读完整错误体（受响应上限截断），RawErr 仍截 2KB。
+			// Capture: read the full error body (truncated by the response limit); RawErr still capped at 2KB.
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, in.Settings.MaxResponseBodyBytes+1))
 			if int64(len(b)) > in.Settings.MaxResponseBodyBytes {
 				b = b[:in.Settings.MaxResponseBodyBytes]
@@ -65,14 +67,16 @@ func attemptNonStream(ctx context.Context, w http.ResponseWriter, in Input) (res
 		return res
 	}
 
-	// 必须用 LimitReader 限到上限+1：读到超过上限即判失败（避免超大响应打爆内存）。这与请求体
-	// 超限的 413 不同——413 拒绝用户请求；这里是上游响应异常，按上游失败计入成功率、可重试 / 换上游。
+	// Must use LimitReader capped at limit+1: reading past the limit means failure (avoids a huge
+	// response blowing up memory). This differs from the 413 for an oversized request body — 413
+	// rejects the user's request; here it's an abnormal upstream response, counted as an upstream
+	// failure toward the success rate, retryable / switchable to another upstream.
 	limit := in.Settings.MaxResponseBodyBytes
 	type readRes struct {
 		body []byte
 		err  error
 	}
-	done := make(chan readRes, 1) // 缓冲 1：超时 / 取消提前返回后 goroutine 仍能送完即退、不泄漏
+	done := make(chan readRes, 1) // buffered 1: after an early return on timeout/cancel the goroutine can still finish sending and exit without leaking
 	go func() {
 		b, rerr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 		done <- readRes{body: b, err: rerr}
@@ -83,7 +87,7 @@ func attemptNonStream(ctx context.Context, w http.ResponseWriter, in Input) (res
 		res.ClientCanceled = true
 		return res
 	case <-time.After(time.Duration(in.Settings.NonStreamTimeout)):
-		res.FailClass, res.RawErr = failNonStreamTO, "非流式响应超时"
+		res.FailClass, res.RawErr = failNonStreamTO, "non-streaming response timed out"
 		return res
 	case rr := <-done:
 		if rr.err != nil {
@@ -95,19 +99,19 @@ func attemptNonStream(ctx context.Context, w http.ResponseWriter, in Input) (res
 			return res
 		}
 		if int64(len(rr.body)) > limit {
-			res.FailClass, res.RawErr = failOversize, "上游响应体超过非流式上限"
+			res.FailClass, res.RawErr = failOversize, "upstream response body exceeds the non-streaming limit"
 			return res
 		}
 		if ac != nil {
-			ac.RespBody = rr.body // 完整响应体（成功 / bad_body 都记，便于排查）
+			ac.RespBody = rr.body // full response body (recorded for both success and bad_body, to aid troubleshooting)
 		}
 		if !validateNonStream(in.Format, rr.body) {
 			res.FailClass, res.RawErr = failBadBody, snippet(rr.body)
 			return res
 		}
-		// 归一化 usage 取自完整 body 顶层（非流式不产生首 token / 输出速度样本）。
+		// Normalized usage taken from the top level of the full body (non-streaming produces no first-token / output-speed sample).
 		res.Usage = usage.ExtractNonStream(in.Format, rr.body)
-		// 校验通过 → 透传。不手动设 Content-Length（手里是解压后明文，交 net/http 自动决定）。
+		// Validation passed → pass through. Don't set Content-Length manually (we hold decompressed plaintext; leave it to net/http to decide).
 		copyRespHeaders(w, resp, in.ReqID)
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(rr.body)

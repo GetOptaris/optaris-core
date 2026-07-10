@@ -6,14 +6,14 @@ import (
 	"testing"
 )
 
-// TestCopyRespHeaders 校验：普通头透传，逐跳头与 Content-Length / Content-Encoding 被剔除。
+// TestCopyRespHeaders verifies: ordinary headers pass through, hop-by-hop headers and Content-Length / Content-Encoding are removed.
 func TestCopyRespHeaders(t *testing.T) {
 	resp := &http.Response{Header: http.Header{
 		"Content-Type":      {"text/event-stream"},
 		"X-Custom":          {"keep-me"},
-		"Connection":        {"keep-alive"}, // 逐跳
-		"Transfer-Encoding": {"chunked"},    // 逐跳
-		"Upgrade":           {"h2c"},        // 逐跳
+		"Connection":        {"keep-alive"}, // hop-by-hop
+		"Transfer-Encoding": {"chunked"},    // hop-by-hop
+		"Upgrade":           {"h2c"},        // hop-by-hop
 		"Content-Length":    {"123"},
 		"Content-Encoding":  {"gzip"},
 	}}
@@ -21,19 +21,19 @@ func TestCopyRespHeaders(t *testing.T) {
 	copyRespHeaders(rec, resp, "")
 
 	if got := rec.Header().Get("Content-Type"); got != "text/event-stream" {
-		t.Errorf("Content-Type = %q, 应透传", got)
+		t.Errorf("Content-Type = %q, should pass through", got)
 	}
 	if got := rec.Header().Get("X-Custom"); got != "keep-me" {
-		t.Errorf("X-Custom = %q, 应透传", got)
+		t.Errorf("X-Custom = %q, should pass through", got)
 	}
 	for _, h := range []string{"Connection", "Transfer-Encoding", "Upgrade", "Content-Length", "Content-Encoding"} {
 		if v := rec.Header().Get(h); v != "" {
-			t.Errorf("%s 应被剔除, got %q", h, v)
+			t.Errorf("%s should be removed, got %q", h, v)
 		}
 	}
 }
 
-// TestCopyRespHeadersRequestID 校验：requestID 非空时注入 X-Optaris-Request-Id 头。
+// TestCopyRespHeadersRequestID verifies: when requestID is non-empty, the X-Optaris-Request-Id header is injected.
 func TestCopyRespHeadersRequestID(t *testing.T) {
 	resp := &http.Response{Header: http.Header{
 		"Content-Type": {"application/json"},
@@ -42,13 +42,13 @@ func TestCopyRespHeadersRequestID(t *testing.T) {
 	copyRespHeaders(rec, resp, "req_test1234567890")
 
 	if got := rec.Header().Get(HeaderRequestID); got != "req_test1234567890" {
-		t.Errorf("%s = %q, 应为 req_test1234567890", HeaderRequestID, got)
+		t.Errorf("%s = %q, should be req_test1234567890", HeaderRequestID, got)
 	}
-	// 上游已有同名头时，我们的值应覆盖（Set 语义）
+	// When the upstream already has a header of the same name, our value should override it (Set semantics)
 	resp.Header.Set(HeaderRequestID, "upstream-override")
 	rec2 := httptest.NewRecorder()
 	copyRespHeaders(rec2, resp, "req_ours")
 	if got := rec2.Header().Get(HeaderRequestID); got != "req_ours" {
-		t.Errorf("%s 覆盖失败, got %q, 应为 req_ours", HeaderRequestID, got)
+		t.Errorf("%s override failed, got %q, should be req_ours", HeaderRequestID, got)
 	}
 }
