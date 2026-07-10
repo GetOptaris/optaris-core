@@ -7,12 +7,15 @@ import (
 	"github.com/getoptaris/optaris-core/usage"
 )
 
-// Phase identifies one stage of the request lifecycle. OnEvent fires one Event **synchronously** at each
-// stage; the consumer switches on Phase to decide which ones to care about and which to record into logs / billing.
+// Phase identifies one stage of the request lifecycle. OnEvent fires one Event **synchronously** at
+// each stage; the consumer switches on Phase to decide which ones to care about and which to record
+// into logs / billing.
 //
-// A typical sequence for one request: Received → (AttemptStart → [FirstToken] → [Committed] → AttemptEnd →
-// [Failover])* → Completed. Completed fires exactly once for **every** request (including pre-flight rejections),
-// the natural subscription point for "one request, one summary" (caring only about it reproduces the traditional per-request event); the other stages are for real-time tracking.
+// A typical sequence for one request: Received → (AttemptStart → [FirstToken] → [Committed] →
+// AttemptEnd → [Failover])* → Completed. Completed fires exactly once for **every** request
+// (including pre-flight rejections), the natural subscription point for "one request, one summary"
+// (caring only about it reproduces the traditional per-request event); the other stages are for
+// real-time tracking.
 type Phase int
 
 const (
@@ -25,8 +28,9 @@ const (
 	PhaseCompleted                 // request final state (fired after the response is fully written to the user, carrying the summary and capture)
 )
 
-// Event is the payload of one lifecycle callback. Depending on Phase, only the relevant fields are meaningful
-// (e.g. the attempt-level fields ChannelID/Attempt only have values at AttemptStart/FirstToken/Committed/AttemptEnd/Failover).
+// Event is the payload of one lifecycle callback. Depending on Phase, only the relevant fields are
+// meaningful (e.g. the attempt-level fields ChannelID/Attempt only have values at
+// AttemptStart/FirstToken/Committed/AttemptEnd/Failover).
 type Event struct {
 	Phase Phase
 	At    time.Time // when this stage occurred (taken from the engine's injected clock)
@@ -54,27 +58,32 @@ type Event struct {
 	Usage        *usage.Normalized // non-nil only on success
 
 	// Diagnostic capture: non-nil at the Completed stage only when Settings.CaptureEnabled, there are
-	// subscribers, and (in failed_only mode) this request is worth recording. Body is plaintext, auth headers are redacted.
+	// subscribers, and (in failed_only mode) this request is worth recording. Body is plaintext, auth
+	// headers are redacted.
 	Capture *CaptureData
 }
 
-// CaptureData is the full-chain diagnostic raw content of one request (A user→gateway / B gateway→upstream /
-// C upstream→gateway / D gateway→user). The engine only hands it to the consumer via the Completed event; it persists
-// nothing itself and imposes no retention cap — whether and how to keep it is up to the consumer's subscriber.
+// CaptureData is the full-chain diagnostic raw content of one request (A user→gateway / B
+// gateway→upstream / C upstream→gateway / D gateway→user). The engine only hands it to the consumer
+// via the Completed event; it persists nothing itself and imposes no retention cap — whether and
+// how to keep it is up to the consumer's subscriber.
 type CaptureData struct {
 	// A: user → gateway (auth headers redacted, body plaintext)
 	ReqHeaders http.Header
 	ReqBody    []byte
 
-	// B/C: the gateway→upstream request and upstream→gateway response of each upstream attempt (same order as this request's attempts)
+	// B/C: the gateway→upstream request and upstream→gateway response of each upstream attempt (same
+	// order as this request's attempts)
 	Attempts []AttemptCapture
 
-	// D: the response returned to the user is not stored byte-for-byte; reconstruct it from the flags below + Outcome/HTTPStatus
+	// D: the response returned to the user is not stored byte-for-byte; reconstruct it from the flags
+	// below + Outcome/HTTPStatus
 	StrippedUsage       bool // stripped an upstream-injected usage block during forwarding
 	CommittedThenFailed bool // failed after committing (an in-format error was written on the 200 stream)
 }
 
-// AttemptCapture is the raw content of one upstream attempt: B (gateway→upstream request) + C (upstream→gateway response).
+// AttemptCapture is the raw content of one upstream attempt: B (gateway→upstream request) + C
+// (upstream→gateway response).
 type AttemptCapture struct {
 	ChannelID   string
 	Model       string
@@ -84,7 +93,8 @@ type AttemptCapture struct {
 	ReqHeaders http.Header
 	ReqBody    []byte
 
-	// C: upstream → gateway (includes the full body of failure responses; over-limit truncates the diagnostic copy without affecting the stream forwarded to the user)
+	// C: upstream → gateway (includes the full body of failure responses; over-limit truncates the
+	// diagnostic copy without affecting the stream forwarded to the user)
 	RespStatus        int
 	RespHeaders       http.Header
 	RespBody          []byte

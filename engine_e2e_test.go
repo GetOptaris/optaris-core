@@ -10,7 +10,8 @@ import (
 	"github.com/getoptaris/optaris-core/settings"
 )
 
-// waitFor polls until cond holds (the Completed event is emitted in the server's defer, which may lag slightly behind the client finishing the response read).
+// waitFor polls until cond holds (the Completed event is emitted in the server's defer, which may
+// lag slightly behind the client finishing the response read).
 func waitFor(t *testing.T, d time.Duration, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(d)
@@ -30,7 +31,8 @@ func (rec *eventRecorder) waitCompleted(t *testing.T) optaris.Event {
 	return ev
 }
 
-// Four-format non-streaming success: proves all four Handlers work end-to-end and the Completed summary is correct.
+// Four-format non-streaming success: proves all four Handlers work end-to-end and the Completed
+// summary is correct.
 func TestAllFormatsNonStreamSuccess(t *testing.T) {
 	formats := []model.Format{
 		model.FormatOpenAIChat, model.FormatOpenAIResponses, model.FormatClaude, model.FormatGemini,
@@ -89,7 +91,8 @@ func TestNonStreamPhaseSequence(t *testing.T) {
 	}
 }
 
-// Streaming: proves the proxy's commit/first-token instants are emitted in real time as PhaseCommitted / PhaseFirstToken.
+// Streaming: proves the proxy's commit/first-token instants are emitted in real time as
+// PhaseCommitted / PhaseFirstToken.
 func TestStreamingEmitsFirstTokenAndCommitted(t *testing.T) {
 	up := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat, stream: true})
 	cfg := singleChannelConfig("g1", "ch1", up.URL(), "test-model")
@@ -115,7 +118,8 @@ func TestStreamingEmitsFirstTokenAndCommitted(t *testing.T) {
 	}
 }
 
-// Failover: give the "bad channel" a lower price weight so it's picked first; after it fails entirely, cool it down and switch to the "good channel" for success.
+// Failover: give the "bad channel" a lower price weight so it's picked first; after it fails
+// entirely, cool it down and switch to the "good channel" for success.
 func TestFailoverSwitchesUpstream(t *testing.T) {
 	bad := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat, statusCode: http.StatusInternalServerError})
 	good := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
@@ -198,7 +202,8 @@ func TestRequestIDEchoed(t *testing.T) {
 	}
 }
 
-// Capture: once enabled, Completed carries CaptureData with auth headers redacted and body in plaintext.
+// Capture: once enabled, Completed carries CaptureData with auth headers redacted and body in
+// plaintext.
 func TestCaptureCarriedOnCompleted(t *testing.T) {
 	up := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
 	cfg := singleChannelConfig("g1", "ch1", up.URL(), "test-model")
@@ -279,7 +284,8 @@ func TestLoadConfigHotReload(t *testing.T) {
 	}
 }
 
-// Session affinity: two requests with the same session stick to the same channel (bound after the first success, reused on the second).
+// Session affinity: two requests with the same session stick to the same channel (bound after the
+// first success, reused on the second).
 func TestSessionAffinityStickiness(t *testing.T) {
 	a := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
 	b := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})

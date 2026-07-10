@@ -5,7 +5,8 @@ import (
 	"strings"
 )
 
-// openAIResponsesClassifier classifies the OpenAI Responses stream. This format has an event: field.
+// openAIResponsesClassifier classifies the OpenAI Responses stream. This format has an event:
+// field.
 //
 //	start   : response.created
 //	content : events shaped like response.*.delta (output_text / function_call_arguments /
@@ -13,8 +14,9 @@ import (
 //	end     : response.completed (usage is in response.usage)
 //	usage   : response.completed
 //
-// Decision: response.failed / response.incomplete deliberately do **not** mark IsEnd — letting the proxy use "no end
-// event" to identify them as a post-commit failure, rather than treating them as a normal end.
+// Decision: response.failed / response.incomplete deliberately do **not** mark IsEnd — letting the
+// proxy use "no end event" to identify them as a post-commit failure, rather than treating them as
+// a normal end.
 type openAIResponsesClassifier struct{}
 
 type responsesMinimal struct {

@@ -6,14 +6,17 @@ import (
 )
 
 // Cooldown maintains cooldown state at (channel, model) granularity: while a pair is cooling down,
-// routing's candidate filtering excludes it. Pure in-memory, concurrency-safe, using the same injected clock.
+// routing's candidate filtering excludes it. Pure in-memory, concurrency-safe, using the same
+// injected clock.
 //
 // Responsibility boundary (three methods):
 //   - Set: failover writes the cooldown deadline after "all N+1 attempts failed".
 //   - Cooled: queried during routing candidate filtering; returns true while cooling down.
-//   - Clear: failover clears it when "all candidates are cooled down with none available", granting one re-probe chance.
+//   - Clear: failover clears it when "all candidates are cooled down with none available", granting
+//     one re-probe chance.
 //
-// Expiry is lazy: once the deadline is reached Cooled naturally returns false and deletes the key along the way (no background GC).
+// Expiry is lazy: once the deadline is reached Cooled naturally returns false and deletes the key
+// along the way (no background GC).
 type Cooldown struct {
 	mu    sync.Mutex
 	until map[key]time.Time
@@ -38,8 +41,9 @@ func (c *Cooldown) Set(channelID, model string, until time.Time) {
 	c.mu.Unlock()
 }
 
-// Cooled reports whether (channel, model) is currently cooling down (called by routing). Only now < until counts as cooling down;
-// now == until is treated as released (cooldown lasts "up to this instant"). Expired entries are deleted along the way.
+// Cooled reports whether (channel, model) is currently cooling down (called by routing). Only now <
+// until counts as cooling down; now == until is treated as released (cooldown lasts "up to this
+// instant"). Expired entries are deleted along the way.
 func (c *Cooldown) Cooled(channelID, model string) bool {
 	now := c.clock()
 	k := key{channelID, model}

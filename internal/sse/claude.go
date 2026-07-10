@@ -8,7 +8,8 @@ import "encoding/json"
 //	start   : message_start (commit point; also carries input usage)
 //	content : content_block_delta (text_delta / thinking_delta / input_json_delta all count)
 //	end     : message_stop
-//	usage   : message_start (input) + message_delta (output); both frames mark Usage, merged by usage extraction
+//	usage   : message_start (input) + message_delta (output); both frames mark Usage, merged by usage
+//	          extraction
 type claudeClassifier struct{}
 
 // claudeMinimal takes only the event-type field needed for the fallback verdict.
@@ -40,6 +41,7 @@ func (claudeClassifier) Classify(frame Frame, state *ParseState) Classification 
 	case "message_stop":
 		c.IsEnd = true
 	}
-	// content_block_start / content_block_stop / error / unknown: all false (forwarded but does not affect the verdict).
+	// content_block_start / content_block_stop / error / unknown: all false (forwarded but does not
+	// affect the verdict).
 	return c
 }

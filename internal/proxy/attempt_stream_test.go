@@ -13,9 +13,10 @@ import (
 	"github.com/getoptaris/optaris-core/model"
 )
 
-// TestAttemptStream_Normal: normal streaming for all four formats — start→content→content→end, flushed in several chunks with small delays.
-// Asserts: committed=success=true, first-token sample recorded, lastContentAt>firstContentAt, user receives the
-// full stream, response headers passed through (Content-Type + custom header), window success rate=1.
+// TestAttemptStream_Normal: normal streaming for all four formats — start→content→content→end,
+// flushed in several chunks with small delays. Asserts: committed=success=true, first-token sample
+// recorded, lastContentAt>firstContentAt, user receives the full stream, response headers passed
+// through (Content-Type + custom header), window success rate=1.
 func TestAttemptStream_Normal(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -76,7 +77,8 @@ func TestAttemptStream_Normal(t *testing.T) {
 	}
 }
 
-// TestAttemptStream_Non200: response code is not 200 → failure, not committed, window records one failure.
+// TestAttemptStream_Non200: response code is not 200 → failure, not committed, window records one
+// failure.
 func TestAttemptStream_Non200(t *testing.T) {
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -96,7 +98,8 @@ func TestAttemptStream_Non200(t *testing.T) {
 	}
 }
 
-// TestAttemptStream_FirstEventNotStart: the first event is not a start event → no_start, not committed.
+// TestAttemptStream_FirstEventNotStart: the first event is not a start event → no_start, not
+// committed.
 func TestAttemptStream_FirstEventNotStart(t *testing.T) {
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -114,7 +117,8 @@ func TestAttemptStream_FirstEventNotStart(t *testing.T) {
 	}
 }
 
-// TestAttemptStream_T1Timeout: never sends a start event → exceeds T1, failure, not committed (short T1 + real wait).
+// TestAttemptStream_T1Timeout: never sends a start event → exceeds T1, failure, not committed
+// (short T1 + real wait).
 func TestAttemptStream_T1Timeout(t *testing.T) {
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -133,7 +137,8 @@ func TestAttemptStream_T1Timeout(t *testing.T) {
 	}
 }
 
-// TestAttemptStream_T2Idle: hangs after commit → exceeds T2, failure, committed, writes a format-specific in-stream error, records one failure.
+// TestAttemptStream_T2Idle: hangs after commit → exceeds T2, failure, committed, writes a
+// format-specific in-stream error, records one failure.
 func TestAttemptStream_T2Idle(t *testing.T) {
 	start, content, _ := framesClaude()
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
@@ -157,7 +162,8 @@ func TestAttemptStream_T2Idle(t *testing.T) {
 	}
 }
 
-// TestAttemptStream_PingDoesNotResetT2: after commit only pings are sent (Ignore) → T2 still fires a failure.
+// TestAttemptStream_PingDoesNotResetT2: after commit only pings are sent (Ignore) → T2 still fires
+// a failure.
 func TestAttemptStream_PingDoesNotResetT2(t *testing.T) {
 	start, _, _ := framesClaude()
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
@@ -188,7 +194,8 @@ func TestAttemptStream_PingDoesNotResetT2(t *testing.T) {
 	}
 }
 
-// TestAttemptStream_MissingEnd: upstream disconnects midway after commit, missing end event → committed+stream_broken.
+// TestAttemptStream_MissingEnd: upstream disconnects midway after commit, missing end event →
+// committed+stream_broken.
 func TestAttemptStream_MissingEnd(t *testing.T) {
 	start, content, _ := framesOpenAIChat()
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
@@ -208,8 +215,9 @@ func TestAttemptStream_MissingEnd(t *testing.T) {
 	}
 }
 
-// TestAttemptStream_GzipDecompress: upstream returns gzip-compressed SSE; the gateway (Transport transparent decompression)
-// can correctly parse and forward the plaintext stream (verifies the path where stripping Accept-Encoding hands compression negotiation back to Transport).
+// TestAttemptStream_GzipDecompress: upstream returns gzip-compressed SSE; the gateway (Transport
+// transparent decompression) can correctly parse and forward the plaintext stream (verifies the
+// path where stripping Accept-Encoding hands compression negotiation back to Transport).
 func TestAttemptStream_GzipDecompress(t *testing.T) {
 	start, content, end := framesClaude()
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
@@ -232,7 +240,8 @@ func TestAttemptStream_GzipDecompress(t *testing.T) {
 	}
 }
 
-// TestAttemptStream_ClientCancel: user disconnects midway through the stream → ClientCanceled, no upstream-failure sample recorded.
+// TestAttemptStream_ClientCancel: user disconnects midway through the stream → ClientCanceled, no
+// upstream-failure sample recorded.
 func TestAttemptStream_ClientCancel(t *testing.T) {
 	start, content, _ := framesClaude()
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
@@ -262,9 +271,10 @@ func TestAttemptStream_ClientCancel(t *testing.T) {
 	}
 }
 
-// TestAttemptStream_PreCommitBufferCap: pre-commit the upstream keeps pushing but never sends a start event (data with no
-// frame boundary, scanner produces no frame, doesn't trigger no_start) → blows past the pre-commit buffer limit →
-// precommit_oversize, not committed, writes no content, records one failure. Set MaxResponseBodyBytes small so it fires well before T1.
+// TestAttemptStream_PreCommitBufferCap: pre-commit the upstream keeps pushing but never sends a
+// start event (data with no frame boundary, scanner produces no frame, doesn't trigger no_start) →
+// blows past the pre-commit buffer limit → precommit_oversize, not committed, writes no content,
+// records one failure. Set MaxResponseBodyBytes small so it fires well before T1.
 func TestAttemptStream_PreCommitBufferCap(t *testing.T) {
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

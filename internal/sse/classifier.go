@@ -7,10 +7,12 @@ import (
 	"github.com/getoptaris/optaris-core/model"
 )
 
-// RawUsage is the unparsed raw JSON of the event that carries usage. This package only **points out** that "this event carries
-// usage" and hands out the **entire event data** verbatim, without parsing fields or understanding each format's semantics; all token-field
-// mapping (prompt_tokens / usageMetadata / cache_creation ...) belongs entirely to the usage extraction layer. This keeps the package pure
-// framing + classification, decoupled from concrete token fields, so it need not change when usage mapping changes.
+// RawUsage is the unparsed raw JSON of the event that carries usage. This package only **points
+// out** that "this event carries usage" and hands out the **entire event data** verbatim, without
+// parsing fields or understanding each format's semantics; all token-field mapping (prompt_tokens /
+// usageMetadata / cache_creation ...) belongs entirely to the usage extraction layer. This keeps
+// the package pure framing + classification, decoupled from concrete token fields, so it need not
+// change when usage mapping changes.
 type RawUsage = json.RawMessage
 
 // Classification is the unified verdict for a single frame.
@@ -23,22 +25,25 @@ type Classification struct {
 	Usage          RawUsage // if this event carries usage, gives the raw JSON of the entire event data, otherwise nil
 }
 
-// ParseState records a single stream's progress so IsStart / IsFirstContent are true only the first time. One per stream.
+// ParseState records a single stream's progress so IsStart / IsFirstContent are true only the first
+// time. One per stream.
 type ParseState struct {
 	started      bool // start event already seen
 	firstContent bool // first content-bearing event already seen
 }
 
-// NewParseState returns a brand-new parse state (equivalent to &ParseState{}, letting callers express intent clearly).
+// NewParseState returns a brand-new parse state (equivalent to &ParseState{}, letting callers
+// express intent clearly).
 func NewParseState() *ParseState { return &ParseState{} }
 
-// Classifier classifies each frame per a given format. Implementations are stateless; all progress lives on the passed-in *ParseState.
+// Classifier classifies each frame per a given format. Implementations are stateless; all progress
+// lives on the passed-in *ParseState.
 type Classifier interface {
 	Classify(frame Frame, state *ParseState) Classification
 }
 
-// ClassifierFor returns the matching classifier per model.Format; an unknown format returns nil (callers only ever pass one of the four known
-// formats).
+// ClassifierFor returns the matching classifier per model.Format; an unknown format returns nil
+// (callers only ever pass one of the four known formats).
 func ClassifierFor(format model.Format) Classifier {
 	switch format {
 	case model.FormatClaude:
@@ -54,7 +59,8 @@ func ClassifierFor(format model.Format) Classifier {
 	}
 }
 
-// markStart sets IsStart once this frame is confirmed to be the start event — state.started guarantees it is true only the first time.
+// markStart sets IsStart once this frame is confirmed to be the start event — state.started
+// guarantees it is true only the first time.
 func markStart(c *Classification, state *ParseState) {
 	if !state.started {
 		c.IsStart = true
@@ -62,9 +68,10 @@ func markStart(c *Classification, state *ParseState) {
 	}
 }
 
-// markContent sets IsContent once this frame is confirmed to carry content, and sets IsFirstContent per state (first time only).
-// The two marks are independent: some formats' (OpenAI Chat / Gemini) start frame may carry content at the same time, so IsStart and
-// IsFirstContent land on the same frame.
+// markContent sets IsContent once this frame is confirmed to carry content, and sets IsFirstContent
+// per state (first time only). The two marks are independent: some formats' (OpenAI Chat / Gemini)
+// start frame may carry content at the same time, so IsStart and IsFirstContent land on the same
+// frame.
 func markContent(c *Classification, state *ParseState) {
 	c.IsContent = true
 	if !state.firstContent {
@@ -73,8 +80,8 @@ func markContent(c *Classification, state *ParseState) {
 	}
 }
 
-// rawUsage turns the entire event data into RawUsage. Frame.Data is a string (immutable), so the handed-out slice is
-// lifetime-safe.
+// rawUsage turns the entire event data into RawUsage. Frame.Data is a string (immutable), so the
+// handed-out slice is lifetime-safe.
 func rawUsage(data string) RawUsage {
 	return RawUsage(data)
 }

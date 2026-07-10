@@ -1,14 +1,18 @@
-// Package optaris is a pure-forwarding LLM API routing engine, embedded as a library in the consumer's gateway.
+// Package optaris is a pure-forwarding LLM API routing engine, embedded as a library in the
+// consumer's gateway.
 //
 // Three disciplines:
-//   - **Zero storage**: only holds an in-memory config snapshot, loaded via New / LoadConfig and read back via Snapshot;
-//     persistence (sqlite / redis / file / none) is entirely the consumer's job.
-//   - **Zero auth / zero tenancy**: knows nothing about API Keys, nor about "users". Which group each request routes to is
-//     injected by the consumer via RouteContext; "who is consuming" lives entirely on the consumer side, correlated back through the optional RequestID to OnEvent.
-//   - **Pure observability**: request-lifecycle stages surface synchronously through OnEvent (including raw capture); the engine itself persists nothing.
+//   - **Zero storage**: only holds an in-memory config snapshot, loaded via New / LoadConfig and
+//     read back via Snapshot; persistence (sqlite / redis / file / none) is entirely the consumer's
+//     job.
+//   - **Zero auth / zero tenancy**: knows nothing about API Keys, nor about "users". Which group
+//     each request routes to is injected by the consumer via RouteContext; "who is consuming" lives
+//     entirely on the consumer side, correlated back through the optional RequestID to OnEvent.
+//   - **Pure observability**: request-lifecycle stages surface synchronously through OnEvent
+//     (including raw capture); the engine itself persists nothing.
 //
-// Data plane: one http.Handler per inbound format (see the *Handler methods); the consumer mounts them on its own mux,
-// wrapping them with its own auth middleware.
+// Data plane: one http.Handler per inbound format (see the *Handler methods); the consumer mounts
+// them on its own mux, wrapping them with its own auth middleware.
 package optaris
 
 import (
@@ -28,8 +32,9 @@ const (
 	statsBuckets       = 60      // number of buckets in the stats sliding window (bucket width = StatsWindow / 60)
 )
 
-// Engine is the engine instance, holding the config snapshot and runtime stats. Once constructed, mount its Handlers to serve requests;
-// LoadConfig can hot-reload the config at any time without affecting in-flight requests.
+// Engine is the engine instance, holding the config snapshot and runtime stats. Once constructed,
+// mount its Handlers to serve requests; LoadConfig can hot-reload the config at any time without
+// affecting in-flight requests.
 type Engine struct {
 	cache    *cache.Cache
 	settings *settingsHolder
@@ -43,8 +48,9 @@ type Engine struct {
 	subs []func(Event)
 }
 
-// New constructs the engine from an initial config. The stats sliding window's bucket width is **fixed once** here from
-// initial.Settings.StatsWindow (a later LoadConfig changing settings does not rebuild the window, to avoid clearing accumulated samples).
+// New constructs the engine from an initial config. The stats sliding window's bucket width is
+// **fixed once** here from initial.Settings.StatsWindow (a later LoadConfig changing settings does
+// not rebuild the window, to avoid clearing accumulated samples).
 func New(initial Config, opts ...Option) *Engine {
 	o := options{now: time.Now}
 	for _, opt := range opts {
@@ -68,14 +74,16 @@ func New(initial Config, opts ...Option) *Engine {
 	return e
 }
 
-// LoadConfig atomically replaces the current snapshot with a brand-new config. Subsequent requests take effect immediately, in-flight requests are unaffected.
-// The stats window's bucket width is not rebuilt along with it (see New).
+// LoadConfig atomically replaces the current snapshot with a brand-new config. Subsequent requests
+// take effect immediately, in-flight requests are unaffected. The stats window's bucket width is
+// not rebuilt along with it (see New).
 func (e *Engine) LoadConfig(c Config) {
 	e.cache.Replace(c.Channels, c.Groups)
 	e.settings.Replace(c.Settings)
 }
 
-// Snapshot reads back the current config (for the consumer to persist). Channel / group order is not guaranteed.
+// Snapshot reads back the current config (for the consumer to persist). Channel / group order is
+// not guaranteed.
 func (e *Engine) Snapshot() Config {
 	snap := e.cache.Current()
 	chPtrs := snap.Channels()
@@ -91,8 +99,10 @@ func (e *Engine) Snapshot() Config {
 	return Config{Channels: channels, Groups: groups, Settings: e.settings.Current()}
 }
 
-// OnEvent registers a lifecycle subscriber. The callback is invoked **synchronously** within the request goroutine and the engine recovers
-// panics; subscribers should stay **non-blocking** (to persist, enqueue and return immediately). Multiple may be registered, invoked in registration order.
+// OnEvent registers a lifecycle subscriber. The callback is invoked **synchronously** within the
+// request goroutine and the engine recovers panics; subscribers should stay **non-blocking** (to
+// persist, enqueue and return immediately). Multiple may be registered, invoked in registration
+// order.
 func (e *Engine) OnEvent(fn func(Event)) {
 	if fn == nil {
 		return
@@ -102,8 +112,9 @@ func (e *Engine) OnEvent(fn func(Event)) {
 	e.subs = append(e.subs, fn)
 }
 
-// settingsHolder holds an atomic snapshot of the global settings. Settings is a value type, stored by address via atomic.Pointer:
-// reading Current() takes a lock-free value copy, writing Replace atomically swaps the pointer.
+// settingsHolder holds an atomic snapshot of the global settings. Settings is a value type, stored
+// by address via atomic.Pointer: reading Current() takes a lock-free value copy, writing Replace
+// atomically swaps the pointer.
 type settingsHolder struct {
 	p atomic.Pointer[settings.Settings]
 }
@@ -114,7 +125,8 @@ func newSettingsHolder(s settings.Settings) *settingsHolder {
 	return h
 }
 
-// Current returns a value copy of the current settings (the hot path reads it once at the request entry and reuses it for the whole lifecycle).
+// Current returns a value copy of the current settings (the hot path reads it once at the request
+// entry and reuses it for the whole lifecycle).
 func (h *settingsHolder) Current() settings.Settings { return *h.p.Load() }
 
 // Replace atomically replaces the current settings.

@@ -35,7 +35,8 @@ func approxSlice(t *testing.T, got, want []float64) {
 	}
 }
 
-// chn builds a minimal channel (Score only looks at ID and PriceWeight; filter fields are used by Candidates).
+// chn builds a minimal channel (Score only looks at ID and PriceWeight; filter fields are used by
+// Candidates).
 func chn(id string, price float64) *model.Channel {
 	return &model.Channel{ID: id, PriceWeight: price, Enabled: true}
 }
@@ -70,13 +71,15 @@ func TestNormSingleValue(t *testing.T) {
 }
 
 func TestNormColdStartExcludedFromMinMax(t *testing.T) {
-	// has=false items record 1, and don't participate in min/max: 999 should not become max/min and pollute the whole column.
+	// has=false items record 1, and don't participate in min/max: 999 should not become max/min and
+	// pollute the whole column.
 	approxSlice(t, normLowerBetter([]float64{2, 4, 999}, []bool{true, true, false}), []float64{1, 0.5, 1})
 	approxSlice(t, normHigherBetter([]float64{0.5, 1.0, 999}, []bool{true, true, false}), []float64{0.5, 1.0, 1})
 }
 
 func TestNormLowerBetterDivisionGuard(t *testing.T) {
-	// Optimum is 0 (free channel): the whole column should not collapse to 0, and ordering does not reverse (n[0]>n[1]>n[2]>0).
+	// Optimum is 0 (free channel): the whole column should not collapse to 0, and ordering does not
+	// reverse (n[0]>n[1]>n[2]>0).
 	n := normLowerBetter([]float64{0, 1, 2}, allTrue)
 	approx(t, n[0], 1) // (0+eps)/(0+eps)=1
 	if !(n[0] > n[1] && n[1] > n[2]) {
@@ -95,7 +98,8 @@ func TestNormAllNoSamples(t *testing.T) {
 // ---- Score ----
 
 func TestScorePriceDominates(t *testing.T) {
-	// Price [1,10], dynamic items all cold start (n=1), default 10:5:1:1, streaming → the cheaper one wins.
+	// Price [1,10], dynamic items all cold start (n=1), default 10:5:1:1, streaming → the cheaper one
+	// wins.
 	cands := []*model.Channel{chn("a", 1), chn("b", 10)}
 	got := Score(cands, mdl, fakeSource{}, settings.Default().Weights, true)
 	if got[0].Score <= got[1].Score {

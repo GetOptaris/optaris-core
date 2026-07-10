@@ -7,8 +7,9 @@ import (
 	"github.com/getoptaris/optaris-core/internal/stats"
 )
 
-// fakeClock is a manually advanceable fake clock, injected into Window/Cooldown. Its basis is a large fixed instant,
-// avoiding the epoch 0 / negative boundary (near UnixNano 0 the bucket index sticks close to 0, disturbing expiry decisions).
+// fakeClock is a manually advanceable fake clock, injected into Window/Cooldown. Its basis is a
+// large fixed instant, avoiding the epoch 0 / negative boundary (near UnixNano 0 the bucket index
+// sticks close to 0, disturbing expiry decisions).
 type fakeClock struct{ t time.Time }
 
 func newClock() *fakeClock {
@@ -86,7 +87,8 @@ func TestWindowSpeedZeroDurationSkipped(t *testing.T) {
 	clk := newClock()
 	w := stats.NewWindow(10*time.Minute, 60, clk.now)
 
-	// first and last in the same frame → DurationMs=0 → speed sample skipped; but success and first token still count.
+	// first and last in the same frame → DurationMs=0 → speed sample skipped; but success and first
+	// token still count.
 	w.Record(ch1, m1, stats.Sample{Success: true, Stream: true, FirstTokenMs: i64(50), OutputTokens: i64(10), DurationMs: i64(0)})
 
 	m := w.Metrics(ch1, m1)
@@ -142,8 +144,8 @@ func TestWindowOldBucketReusedNotDoubleCounted(t *testing.T) {
 	w := stats.NewWindow(10*time.Minute, 60, clk.now) // 60 buckets × 10s
 
 	w.Record(ch1, m1, stats.Sample{Success: true})
-	// advance a full 60 bucket widths (= 10m): the ring array returns to the same slot, and the mismatched old epoch should be zeroed,
-	// so the sample from 10 minutes ago must not be counted.
+	// advance a full 60 bucket widths (= 10m): the ring array returns to the same slot, and the
+	// mismatched old epoch should be zeroed, so the sample from 10 minutes ago must not be counted.
 	clk.advance(60 * 10 * time.Second)
 	w.Record(ch1, m1, stats.Sample{Success: false})
 
@@ -173,7 +175,8 @@ func TestWindowGranularityPerChannelModel(t *testing.T) {
 
 func TestWindowDefaultNumBuckets(t *testing.T) {
 	clk := newClock()
-	// numBuckets ≤ 0 should fall back to the default 60; bucket width = 10m/60 = 10s. Verify expiry after advancing 10m+.
+	// numBuckets ≤ 0 should fall back to the default 60; bucket width = 10m/60 = 10s. Verify expiry
+	// after advancing 10m+.
 	w := stats.NewWindow(10*time.Minute, 0, clk.now)
 	w.Record(ch1, m1, stats.Sample{Success: true})
 	clk.advance(11 * time.Minute)
@@ -183,10 +186,12 @@ func TestWindowDefaultNumBuckets(t *testing.T) {
 }
 
 func TestWindowDegenerateWindowFallsBack(t *testing.T) {
-	// A degenerate window (≤0, or so small that "window/buckets" truncates to 0, e.g. 30ns/60=0) makes the bucket width 0 and
-	// epochOf's integer division-by-zero panic. NewWindow should fall back to the default 10m/60: verify one by one "no panic + fall back to
-	// a 10m-scale window" (readable right after writing, expires after advancing 11m). In production, window comes from the PATCH-able
-	// settings.StatsWindow, and this covers illegal configs such as stats_window=0 not crashing.
+	// A degenerate window (≤0, or so small that "window/buckets" truncates to 0, e.g. 30ns/60=0) makes
+	// the bucket width 0 and epochOf's integer division-by-zero panic. NewWindow should fall back to
+	// the default 10m/60: verify one by one "no panic + fall back to a 10m-scale window" (readable
+	// right after writing, expires after advancing 11m). In production, window comes from the
+	// PATCH-able settings.StatsWindow, and this covers illegal configs such as stats_window=0 not
+	// crashing.
 	for _, badWindow := range []time.Duration{0, -time.Minute, 30 * time.Nanosecond} {
 		clk := newClock()
 		w := stats.NewWindow(badWindow, 60, clk.now)

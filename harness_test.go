@@ -1,8 +1,8 @@
 package optaris_test
 
-// Black-box test harness: drives the engine from outside the module as a "consumer" would — New + the
-// four Handlers + a middleware that injects RouteContext via WithRoute + a configurable mock upstream.
-// It verifies both behavior and whether the public API is sufficient for a real consumer.
+// Black-box test harness: drives the engine from outside the module as a "consumer" would — New +
+// the four Handlers + a middleware that injects RouteContext via WithRoute + a configurable mock
+// upstream. It verifies both behavior and whether the public API is sufficient for a real consumer.
 
 import (
 	"context"
@@ -21,14 +21,17 @@ import (
 	"github.com/getoptaris/optaris-core/settings"
 )
 
-// testEngine mounts the engine on an httptest.Server, fronted by a middleware that injects RouteContext from test headers.
+// testEngine mounts the engine on an httptest.Server, fronted by a middleware that injects
+// RouteContext from test headers.
 type testEngine struct {
 	eng *optaris.Engine
 	srv *httptest.Server
 }
 
-// newTestEngine starts the engine and its front-end server with the given config. Middleware convention:
-//   - X-Test-Group   → RouteContext.GroupID (absent → no route context injected, used to test fail-loud)
+// newTestEngine starts the engine and its front-end server with the given config. Middleware
+// convention:
+//   - X-Test-Group → RouteContext.GroupID (absent → no route context injected, used to test
+//     fail-loud)
 //   - X-Test-Req     → RouteContext.RequestID
 //   - X-Test-Session → RouteContext.SessionID
 func newTestEngine(t *testing.T, cfg optaris.Config, opts ...optaris.Option) *testEngine {
@@ -58,7 +61,8 @@ func newTestEngine(t *testing.T, cfg optaris.Config, opts ...optaris.Option) *te
 	return te
 }
 
-// call sends one request; an empty group means no route context is injected. session/reqID may be empty.
+// call sends one request; an empty group means no route context is injected. session/reqID may be
+// empty.
 func (te *testEngine) call(t *testing.T, c aiCall, group, session, reqID string) (*http.Response, string) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, te.srv.URL+c.path, strings.NewReader(c.body))
@@ -88,7 +92,8 @@ func (te *testEngine) call(t *testing.T, c aiCall, group, session, reqID string)
 
 // ---- config construction ----
 
-// singleChannelConfig builds a minimal config of "one group + one channel (pointing at upstreamURL)".
+// singleChannelConfig builds a minimal config of "one group + one channel (pointing at
+// upstreamURL)".
 func singleChannelConfig(groupID, channelID, upstreamURL, modelName string) optaris.Config {
 	return optaris.Config{
 		Channels: []model.Channel{{ID: channelID, Name: channelID, BaseURL: upstreamURL, APIKey: "up-secret", Models: []string{modelName}, Enabled: true}},
@@ -304,7 +309,8 @@ func mustJSON(v any) string {
 
 // ---- OnEvent collection ----
 
-// eventRecorder thread-safely collects the events emitted by OnEvent, for asserting the phase sequence.
+// eventRecorder thread-safely collects the events emitted by OnEvent, for asserting the phase
+// sequence.
 type eventRecorder struct {
 	mu     sync.Mutex
 	events []optaris.Event

@@ -1,10 +1,14 @@
-// Package settings defines the engine's global settings: the in-memory model + built-in defaults + client rules.
+// Package settings defines the engine's global settings: the in-memory model + built-in defaults +
+// client rules.
 //
-// Settings are injected by the consumer via Config and read-only to the engine; the hot path (routing reads weights / ε / window, failover reads
-// N / cooldown / timeouts) reads the in-memory values held by the engine and never touches any storage on the request path. Persistence is the consumer's responsibility.
+// Settings are injected by the consumer via Config and read-only to the engine; the hot path
+// (routing reads weights / ε / window, failover reads N / cooldown / timeouts) reads the in-memory
+// values held by the engine and never touches any storage on the request path. Persistence is the
+// consumer's responsibility.
 //
-// The external JSON contract is defined by this package's Settings struct: all json tags are snake_case, and duration fields use
-// Duration (see duration.go), so the consumer can serialize it straight into their own config file / store.
+// The external JSON contract is defined by this package's Settings struct: all json tags are
+// snake_case, and duration fields use Duration (see duration.go), so the consumer can serialize it
+// straight into their own config file / store.
 package settings
 
 import (
@@ -12,7 +16,8 @@ import (
 	"time"
 )
 
-// Weights holds the four routing weight coefficients for scoring (only the relative ratio matters, larger = heavier).
+// Weights holds the four routing weight coefficients for scoring (only the relative ratio matters,
+// larger = heavier).
 type Weights struct {
 	Price      float64 `json:"price"`
 	Success    float64 `json:"success"`
@@ -20,8 +25,9 @@ type Weights struct {
 	Speed      float64 `json:"speed"`
 }
 
-// ClientRule is a single client rule: it matches when the UA contains **all** substrings in Strings, and on a match this
-// request's retry count is set to N. The rule list is ordered, and the first match wins (see Settings.ResolveN).
+// ClientRule is a single client rule: it matches when the UA contains **all** substrings in
+// Strings, and on a match this request's retry count is set to N. The rule list is ordered, and the
+// first match wins (see Settings.ResolveN).
 type ClientRule struct {
 	Strings []string `json:"strings"`
 	N       int      `json:"n"`
@@ -33,7 +39,8 @@ const (
 	CaptureModeAll        = "all"         // record all requests
 )
 
-// Settings is the complete snapshot of the gateway's global settings; its json tags are the external JSON field contract.
+// Settings is the complete snapshot of the gateway's global settings; its json tags are the
+// external JSON field contract.
 type Settings struct {
 	Weights              Weights      `json:"weights"`                 // routing weight coefficients
 	ScoreEpsilon         float64      `json:"score_epsilon"`           // score-equality threshold ε
@@ -88,8 +95,9 @@ func Default() Settings {
 	}
 }
 
-// ResolveN decides this request's retry count N from the UA: it scans in order for the first rule whose Strings are all
-// contained in ua and returns its N; if none match, it returns DefaultRetryN. Matching is case-sensitive substring containment.
+// ResolveN decides this request's retry count N from the UA: it scans in order for the first rule
+// whose Strings are all contained in ua and returns its N; if none match, it returns DefaultRetryN.
+// Matching is case-sensitive substring containment.
 func (s Settings) ResolveN(ua string) int {
 	for _, r := range s.ClientRules {
 		if containsAll(ua, r.Strings) {

@@ -1,7 +1,10 @@
-// Package aierr is the single source of truth for "AI API error envelopes": it centralizes the OpenAI (shared by Chat/Responses) /
-// Claude / Gemini error structures and rendering logic in one place, reused by two kinds of callers without forming a circular dependency:
-//   - internal/aiapi: pre-flight failures (401/400/413/404) and the pre-commit all-failed 502, writing "status code + envelope" via Write.
-//   - internal/proxy: post-commit mid-stream failure, writing an "in-format error" onto the already-committed SSE stream via WriteStream.
+// Package aierr is the single source of truth for "AI API error envelopes": it centralizes the
+// OpenAI (shared by Chat/Responses) / Claude / Gemini error structures and rendering logic in one
+// place, reused by two kinds of callers without forming a circular dependency:
+//   - internal/aiapi: pre-flight failures (401/400/413/404) and the pre-commit all-failed 502,
+//     writing "status code + envelope" via Write.
+//   - internal/proxy: post-commit mid-stream failure, writing an "in-format error" onto the
+//     already-committed SSE stream via WriteStream.
 //
 // Don't mix the two error structures: /admin/* uses internal/adminerr's gateway
 // JSON error structure; only /v1/*, /v1beta/* use this package's format envelopes.
@@ -9,8 +12,9 @@ package aierr
 
 import "github.com/getoptaris/optaris-core/model"
 
-// Kind is the semantic category of "the request cannot be served". The same kind renders into the values each client / SDK conventionally uses
-// across the three envelopes (type / code / status); see the three helpers below for the mapping.
+// Kind is the semantic category of "the request cannot be served". The same kind renders into the
+// values each client / SDK conventionally uses across the three envelopes (type / code / status);
+// see the three helpers below for the mapping.
 type Kind int
 
 const (
@@ -52,7 +56,8 @@ type geminiErrorBody struct {
 	Status  string `json:"status"`
 }
 
-// envelopeFor builds the serializable value of the corresponding envelope by format and kind. httpStatus is used for Gemini's code number.
+// envelopeFor builds the serializable value of the corresponding envelope by format and kind.
+// httpStatus is used for Gemini's code number.
 func envelopeFor(format model.Format, httpStatus int, kind Kind, message string) any {
 	switch format {
 	case model.FormatClaude:
@@ -65,7 +70,8 @@ func envelopeFor(format model.Format, httpStatus int, kind Kind, message string)
 	}
 }
 
-// openAIErrType returns the OpenAI envelope's type and code (when code is nil it serializes to null).
+// openAIErrType returns the OpenAI envelope's type and code (when code is nil it serializes to
+// null).
 func openAIErrType(kind Kind) (typ string, code *string) {
 	switch kind {
 	case Unauthorized:

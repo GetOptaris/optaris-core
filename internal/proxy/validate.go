@@ -7,10 +7,12 @@ import (
 	"github.com/getoptaris/optaris-core/model"
 )
 
-// validateNonStream decides whether a non-streaming upstream response body meets the "expected success structure for that format" criteria.
-// Returns false if any is unmet (that attempt failed, retriable / switch upstream):
+// validateNonStream decides whether a non-streaming upstream response body meets the "expected
+// success structure for that format" criteria. Returns false if any is unmet (that attempt failed,
+// retriable / switch upstream):
 //   - (1) valid JSON (not truncated);
-//   - (2) the top level is not that format's error envelope — many upstreams report errors with 200 + {"error":{...}}, which must count as failure;
+//   - (2) the top level is not that format's error envelope — many upstreams report errors with
+//     200 + {"error":{...}}, which must count as failure;
 //   - (3) contains the key fields of that format's success response:
 //     OpenAI Chat has choices; OpenAI Responses has output/status;
 //     Claude type=="message" and has content; Gemini has candidates.

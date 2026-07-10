@@ -5,7 +5,8 @@ import (
 	"testing"
 )
 
-// writeInChunks feeds s to the writer in size-byte slices (simulating arbitrary network chunk boundaries).
+// writeInChunks feeds s to the writer in size-byte slices (simulating arbitrary network chunk
+// boundaries).
 func writeInChunks(sw *usageStripWriter, s string, size int) {
 	b := []byte(s)
 	for i := 0; i < len(b); i += size {
@@ -17,8 +18,9 @@ func writeInChunks(sw *usageStripWriter, s string, size int) {
 	}
 }
 
-// TestStripWriter_ByteExact: non-usage frames pass through byte-for-byte, only usage-only frames are dropped whole;
-// and regardless of how the bytes are chunked (including splitting a usage frame in half), the result is identical.
+// TestStripWriter_ByteExact: non-usage frames pass through byte-for-byte, only usage-only frames
+// are dropped whole; and regardless of how the bytes are chunked (including splitting a usage frame
+// in half), the result is identical.
 func TestStripWriter_ByteExact(t *testing.T) {
 	const (
 		f1    = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"
@@ -67,7 +69,8 @@ func TestStripWriter_KeepsNonUsage(t *testing.T) {
 	}
 }
 
-// TestStripWriter_FinishDropsTrailingUsage: a trailing usage frame not terminated by a blank line is also stripped at finish.
+// TestStripWriter_FinishDropsTrailingUsage: a trailing usage frame not terminated by a blank line
+// is also stripped at finish.
 func TestStripWriter_FinishDropsTrailingUsage(t *testing.T) {
 	f1 := "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"
 	trailingUsage := "data: {\"choices\":[],\"usage\":{\"total_tokens\":9}}\n" // no trailing blank line

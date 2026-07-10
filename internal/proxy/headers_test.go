@@ -6,7 +6,8 @@ import (
 	"testing"
 )
 
-// TestCopyRespHeaders verifies: ordinary headers pass through, hop-by-hop headers and Content-Length / Content-Encoding are removed.
+// TestCopyRespHeaders verifies: ordinary headers pass through, hop-by-hop headers and
+// Content-Length / Content-Encoding are removed.
 func TestCopyRespHeaders(t *testing.T) {
 	resp := &http.Response{Header: http.Header{
 		"Content-Type":      {"text/event-stream"},
@@ -33,7 +34,8 @@ func TestCopyRespHeaders(t *testing.T) {
 	}
 }
 
-// TestCopyRespHeadersRequestID verifies: when requestID is non-empty, the X-Optaris-Request-Id header is injected.
+// TestCopyRespHeadersRequestID verifies: when requestID is non-empty, the X-Optaris-Request-Id
+// header is injected.
 func TestCopyRespHeadersRequestID(t *testing.T) {
 	resp := &http.Response{Header: http.Header{
 		"Content-Type": {"application/json"},
@@ -44,7 +46,8 @@ func TestCopyRespHeadersRequestID(t *testing.T) {
 	if got := rec.Header().Get(HeaderRequestID); got != "req_test1234567890" {
 		t.Errorf("%s = %q, should be req_test1234567890", HeaderRequestID, got)
 	}
-	// When the upstream already has a header of the same name, our value should override it (Set semantics)
+	// When the upstream already has a header of the same name, our value should override it (Set
+	// semantics)
 	resp.Header.Set(HeaderRequestID, "upstream-override")
 	rec2 := httptest.NewRecorder()
 	copyRespHeaders(rec2, resp, "req_ours")

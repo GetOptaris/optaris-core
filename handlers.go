@@ -6,8 +6,9 @@ import (
 	"github.com/getoptaris/optaris-core/model"
 )
 
-// The four data-plane entry points, one http.Handler per inbound format, all sharing the same serve pipeline internally.
-// The consumer mounts them on its own mux, wraps them with its own auth middleware, and injects RouteContext via WithRoute in that middleware.
+// The four data-plane entry points, one http.Handler per inbound format, all sharing the same serve
+// pipeline internally. The consumer mounts them on its own mux, wraps them with its own auth
+// middleware, and injects RouteContext via WithRoute in that middleware.
 //
 // Suggested mount paths (matching each SDK's native path):
 //   - OpenAIChatHandler      → POST /v1/chat/completions
@@ -15,8 +16,9 @@ import (
 //   - ClaudeHandler          → POST /v1/messages
 //   - GeminiHandler          → POST /v1beta/models/{modelAndMethod}
 //
-// Gemini's model:method is parsed from the path: it supports both the ServeMux wildcard mount above and mounting
-// under an arbitrary prefix (falling back to parsing after /models/ in URL.Path, see extractGemini).
+// Gemini's model:method is parsed from the path: it supports both the ServeMux wildcard mount above
+// and mounting under an arbitrary prefix (falling back to parsing after /models/ in URL.Path, see
+// extractGemini).
 
 // OpenAIChatHandler returns the handler for the OpenAI Chat Completions format.
 func (e *Engine) OpenAIChatHandler() http.Handler { return e.handlerFor(model.FormatOpenAIChat) }

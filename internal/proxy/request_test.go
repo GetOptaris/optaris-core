@@ -8,8 +8,9 @@ import (
 	"github.com/getoptaris/optaris-core/model"
 )
 
-// TestBuildUpstreamRequest_OpenAI verifies: trim-trailing-slash BaseURL + original path + verbatim query;
-// Authorization swapped for the channel key, position unchanged; custom header passes through; Accept-Encoding is stripped.
+// TestBuildUpstreamRequest_OpenAI verifies: trim-trailing-slash BaseURL + original path + verbatim
+// query; Authorization swapped for the channel key, position unchanged; custom header passes
+// through; Accept-Encoding is stripped.
 func TestBuildUpstreamRequest_OpenAI(t *testing.T) {
 	in := mkInput("https://up.example/", model.FormatOpenAIChat, true,
 		"/v1/chat/completions?foo=bar&baz=1", `{"model":"m1"}`,
@@ -41,8 +42,9 @@ func TestBuildUpstreamRequest_OpenAI(t *testing.T) {
 	}
 }
 
-// TestBuildUpstreamRequest_Claude verifies x-api-key is swapped for the channel key; and when the user also carried
-// Authorization, it is cleared before forwarding — to keep the user's gateway Key from leaking to the upstream via Authorization.
+// TestBuildUpstreamRequest_Claude verifies x-api-key is swapped for the channel key; and when the
+// user also carried Authorization, it is cleared before forwarding — to keep the user's gateway Key
+// from leaking to the upstream via Authorization.
 func TestBuildUpstreamRequest_Claude(t *testing.T) {
 	in := mkInput("https://up.example", model.FormatClaude, true,
 		"/v1/messages", `{"model":"m1"}`,
@@ -68,8 +70,9 @@ func TestBuildUpstreamRequest_Claude(t *testing.T) {
 	}
 }
 
-// TestBuildUpstreamRequest_ClaudeAuthorization verifies: when the user calls Claude with Authorization: Bearer,
-// forwarding keeps Authorization (value swapped for the channel key) and clears x-api-key — the auth method passes through.
+// TestBuildUpstreamRequest_ClaudeAuthorization verifies: when the user calls Claude with
+// Authorization: Bearer, forwarding keeps Authorization (value swapped for the channel key) and
+// clears x-api-key — the auth method passes through.
 func TestBuildUpstreamRequest_ClaudeAuthorization(t *testing.T) {
 	in := mkInput("https://up.example", model.FormatClaude, true,
 		"/v1/messages", `{"model":"m1"}`,
@@ -91,7 +94,8 @@ func TestBuildUpstreamRequest_ClaudeAuthorization(t *testing.T) {
 	}
 }
 
-// TestBuildUpstreamRequest_GeminiKeyAndAltSSE: ?key= is swapped for the channel key; alt=sse is injected when streaming without it.
+// TestBuildUpstreamRequest_GeminiKeyAndAltSSE: ?key= is swapped for the channel key; alt=sse is
+// injected when streaming without it.
 func TestBuildUpstreamRequest_GeminiKeyAndAltSSE(t *testing.T) {
 	in := mkInput("https://gen.example", model.FormatGemini, true,
 		"/v1beta/models/gemini-2.0-flash:streamGenerateContent?key=sk-user", "{}", nil)
@@ -110,7 +114,8 @@ func TestBuildUpstreamRequest_GeminiKeyAndAltSSE(t *testing.T) {
 	}
 }
 
-// TestBuildUpstreamRequest_GeminiNoAltOnNonStream: non-streaming generateContent does not inject alt=sse.
+// TestBuildUpstreamRequest_GeminiNoAltOnNonStream: non-streaming generateContent does not inject
+// alt=sse.
 func TestBuildUpstreamRequest_GeminiNoAltOnNonStream(t *testing.T) {
 	in := mkInput("https://gen.example", model.FormatGemini, false,
 		"/v1beta/models/gemini-2.0-flash:generateContent?key=sk-user", "{}", nil)
@@ -124,7 +129,8 @@ func TestBuildUpstreamRequest_GeminiNoAltOnNonStream(t *testing.T) {
 	}
 }
 
-// TestBuildUpstreamRequest_GeminiHeaderKey: when using the x-goog-api-key header, swap it for the channel key, position unchanged.
+// TestBuildUpstreamRequest_GeminiHeaderKey: when using the x-goog-api-key header, swap it for the
+// channel key, position unchanged.
 func TestBuildUpstreamRequest_GeminiHeaderKey(t *testing.T) {
 	in := mkInput("https://gen.example", model.FormatGemini, true,
 		"/v1beta/models/gemini-2.0-flash:streamGenerateContent?alt=sse", "{}",
@@ -140,8 +146,9 @@ func TestBuildUpstreamRequest_GeminiHeaderKey(t *testing.T) {
 	}
 }
 
-// TestBuildUpstreamRequest_StripsHopByHop: request-direction hop-by-hop headers and leftover Content-Length are removed,
-// ordinary headers pass through, the auth slot is replaced (symmetric with copyRespHeaders on the response side).
+// TestBuildUpstreamRequest_StripsHopByHop: request-direction hop-by-hop headers and leftover
+// Content-Length are removed, ordinary headers pass through, the auth slot is replaced (symmetric
+// with copyRespHeaders on the response side).
 func TestBuildUpstreamRequest_StripsHopByHop(t *testing.T) {
 	in := mkInput("https://up.example", model.FormatOpenAIChat, false,
 		"/v1/chat/completions", `{"model":"m1"}`,

@@ -9,7 +9,8 @@ import (
 	"github.com/getoptaris/optaris-core/model"
 )
 
-// TestAttemptCaptureDisabled: when capture is off (Capture=false), res.Capture is always nil (zero extra collection on the hot path).
+// TestAttemptCaptureDisabled: when capture is off (Capture=false), res.Capture is always nil (zero
+// extra collection on the hot path).
 func TestAttemptCaptureDisabled(t *testing.T) {
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -23,7 +24,8 @@ func TestAttemptCaptureDisabled(t *testing.T) {
 	}
 }
 
-// TestAttemptCaptureNonStreamSuccess: non-streaming success, capture B (rewritten request headers/body) + C (response headers/body).
+// TestAttemptCaptureNonStreamSuccess: non-streaming success, capture B (rewritten request
+// headers/body) + C (response headers/body).
 func TestAttemptCaptureNonStreamSuccess(t *testing.T) {
 	const body = `{"choices":[{"message":{"content":"hi"}}]}`
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
@@ -50,7 +52,8 @@ func TestAttemptCaptureNonStreamSuccess(t *testing.T) {
 	if string(ac.ReqBody) != `{"model":"m1"}` {
 		t.Errorf("ReqBody = %q", ac.ReqBody)
 	}
-	// The upstream request headers are **rewritten**: auth replaced with the channel key, and raw/unredacted (redaction is left to the aiapi egress).
+	// The upstream request headers are **rewritten**: auth replaced with the channel key, and
+	// raw/unredacted (redaction is left to the aiapi egress).
 	if got := ac.ReqHeaders.Get("Authorization"); got != "Bearer sk-upstream" {
 		t.Errorf("ReqHeaders Authorization = %q, expected Bearer sk-upstream (rewritten, unredacted)", got)
 	}
@@ -59,8 +62,8 @@ func TestAttemptCaptureNonStreamSuccess(t *testing.T) {
 	}
 }
 
-// TestAttemptCaptureNonStreamFailureFullBody: on a non-200 failure, RespBody is complete (including >2KB),
-// while RawErr (fed to events) is still capped at ≤2KB.
+// TestAttemptCaptureNonStreamFailureFullBody: on a non-200 failure, RespBody is complete (including
+// >2KB), while RawErr (fed to events) is still capped at ≤2KB.
 func TestAttemptCaptureNonStreamFailureFullBody(t *testing.T) {
 	bigErr := strings.Repeat("E", 5000) // > rawErrLimit(2KB)
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
@@ -81,8 +84,9 @@ func TestAttemptCaptureNonStreamFailureFullBody(t *testing.T) {
 	}
 }
 
-// TestAttemptCaptureStreamSuccess: streaming success, RespBody == upstream's full raw bytes (not stripped of usage),
-// ReqBody is the body actually sent after rewriting (OpenAI Chat injected include_usage), and StrippedUsage is set.
+// TestAttemptCaptureStreamSuccess: streaming success, RespBody == upstream's full raw bytes (not
+// stripped of usage), ReqBody is the body actually sent after rewriting (OpenAI Chat injected
+// include_usage), and StrippedUsage is set.
 func TestAttemptCaptureStreamSuccess(t *testing.T) {
 	start, content, end := framesOpenAIChat()
 	full := start + content + end

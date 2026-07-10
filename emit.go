@@ -6,15 +6,17 @@ import (
 	"github.com/getoptaris/optaris-core/settings"
 )
 
-// hasSubscribers reports whether there are any OnEvent subscribers. Capture uses this to decide whether to arm (no subscribers means no capture).
+// hasSubscribers reports whether there are any OnEvent subscribers. Capture uses this to decide
+// whether to arm (no subscribers means no capture).
 func (e *Engine) hasSubscribers() bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return len(e.subs) > 0
 }
 
-// emit dispatches one Event synchronously to all subscribers, recovering panics one by one — a bad subscriber shouldn't drag the request down.
-// Subscribers should stay non-blocking (to persist, enqueue and return immediately).
+// emit dispatches one Event synchronously to all subscribers, recovering panics one by one — a bad
+// subscriber shouldn't drag the request down. Subscribers should stay non-blocking (to persist,
+// enqueue and return immediately).
 func (e *Engine) emit(ev Event) {
 	e.mu.RLock()
 	subs := e.subs // copy the slice header; OnEvent's append happens under the write lock, so we read a consistent view here
@@ -84,7 +86,8 @@ func (e *Engine) emitFailover(st *requestState, cooled *model.Channel) {
 	e.emit(ev)
 }
 
-// emitCompleted is called by serve's defer (after the response is fully written), firing the Completed summary event and assembling the capture.
+// emitCompleted is called by serve's defer (after the response is fully written), firing the
+// Completed summary event and assembling the capture.
 func (e *Engine) emitCompleted(st *requestState) {
 	ev := st.base(PhaseCompleted, e)
 	ev.Outcome = st.outcome
@@ -94,8 +97,9 @@ func (e *Engine) emitCompleted(st *requestState) {
 	e.emit(ev)
 }
 
-// buildCapture assembles the collected raw headers/bodies into the public CaptureData (headers redacted, body plaintext). Returns nil when capture wasn't armed,
-// or when this request isn't worth recording under failed_only mode.
+// buildCapture assembles the collected raw headers/bodies into the public CaptureData (headers
+// redacted, body plaintext). Returns nil when capture wasn't armed, or when this request isn't
+// worth recording under failed_only mode.
 func (e *Engine) buildCapture(st *requestState) *CaptureData {
 	if !st.capture {
 		return nil
@@ -131,8 +135,9 @@ func (e *Engine) buildCapture(st *requestState) *CaptureData {
 	return cd
 }
 
-// captureWorthRecording decides whether this request is worth recording under failed_only mode: record if it ends non-success; or if any
-// attempt failed (record even when it later succeeds on another upstream, for comparison); don't record a clean one-shot success.
+// captureWorthRecording decides whether this request is worth recording under failed_only mode:
+// record if it ends non-success; or if any attempt failed (record even when it later succeeds on
+// another upstream, for comparison); don't record a clean one-shot success.
 func captureWorthRecording(st *requestState) bool {
 	if st.outcome != outcomeSuccess {
 		return true

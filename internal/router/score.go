@@ -36,9 +36,10 @@ type Scored struct {
 //     better n=x/max; the optimum is always 1.
 //   - Cold-start / no-sample entries for a metric: n=1 (the optimum) for that item, and it does not
 //     participate in that metric's min/max (see the norm* implementations).
-//   - stream=false uses the degraded formula: only price + success rate, dropping first-token and speed.
-//   - The raw weighted sum is divided by "the sum of the weights that participated this time", so the
-//     score falls in (0,1] and is independent of the absolute magnitude of the weights.
+//   - stream=false uses the degraded formula: only price + success rate, dropping first-token and
+//     speed.
+//   - The raw weighted sum is divided by "the sum of the weights that participated this time", so
+//     the score falls in (0,1] and is independent of the absolute magnitude of the weights.
 func Score(candidates []*model.Channel, modelName string, src MetricsSource, w settings.Weights, stream bool) []Scored {
 	n := len(candidates)
 	if n == 0 {
@@ -94,8 +95,8 @@ func Score(candidates []*model.Channel, modelName string, src MetricsSource, w s
 //   - has[i]=false (cold start / no sample) → n[i]=1, and the item does not participate in min/max.
 //   - all missing data or all equal (min==max, including only one valid value) → the whole column
 //     records 1, ordering unchanged.
-//   - optimum min==0 (division by zero) → switch to (min+eps)/(x+eps), eps=maxV*relEps, to prevent the
-//     whole column collapsing to 0.
+//   - optimum min==0 (division by zero) → switch to (min+eps)/(x+eps), eps=maxV*relEps, to prevent
+//     the whole column collapsing to 0.
 func normLowerBetter(vals []float64, has []bool) []float64 {
 	n := make([]float64, len(vals))
 	minV, maxV, any := math.Inf(1), math.Inf(-1), false
@@ -135,8 +136,8 @@ func normLowerBetter(vals []float64, has []bool) []float64 {
 //
 //   - has[i]=false → n[i]=1, and the item does not participate in min/max.
 //   - all missing data or all equal (min==max) → the whole column records 1.
-//   - no division-by-zero protection needed: max==0 can only happen when all valid values are 0, which
-//     already falls into the min==max branch.
+//   - no division-by-zero protection needed: max==0 can only happen when all valid values are 0,
+//     which already falls into the min==max branch.
 func normHigherBetter(vals []float64, has []bool) []float64 {
 	n := make([]float64, len(vals))
 	minV, maxV, any := math.Inf(1), math.Inf(-1), false

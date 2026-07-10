@@ -15,9 +15,10 @@ const chatUsageChunk = `data: {"choices":[],"usage":{"prompt_tokens":100,"comple
 	`"prompt_tokens_details":{"cached_tokens":30},"completion_tokens_details":{"reasoning_tokens":12}}}` + "\n\n"
 
 // TestStream_OpenAIChatExtractAndStrip: OpenAI Chat streaming, the user **did not ask for** usage —
-// the upstream (after include_usage injection) returns a usage chunk. Asserts: (1) the stream the user receives has **no** usage chunk,
-// but the other frames (including [DONE]) are byte-for-byte; (2) res.Usage is normalized; (3) the forwarded request body does contain include_usage:true;
-// (4) the window records an output-speed sample.
+// the upstream (after include_usage injection) returns a usage chunk. Asserts: (1) the stream the
+// user receives has **no** usage chunk, but the other frames (including [DONE]) are byte-for-byte;
+// (2) res.Usage is normalized; (3) the forwarded request body does contain include_usage:true; (4)
+// the window records an output-speed sample.
 func TestStream_OpenAIChatExtractAndStrip(t *testing.T) {
 	start, content, done := framesOpenAIChat()
 	var gotBody string
@@ -68,8 +69,9 @@ func TestStream_OpenAIChatExtractAndStrip(t *testing.T) {
 	}
 }
 
-// TestStream_OpenAIChatKeepUsageWhenUserAsked: the user **asked for** usage to begin with (the request already carries
-// include_usage:true) → no stripping, the usage chunk is preserved verbatim for the user.
+// TestStream_OpenAIChatKeepUsageWhenUserAsked: the user **asked for** usage to begin with (the
+// request already carries include_usage:true) → no stripping, the usage chunk is preserved verbatim
+// for the user.
 func TestStream_OpenAIChatKeepUsageWhenUserAsked(t *testing.T) {
 	start, content, done := framesOpenAIChat()
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
@@ -95,8 +97,9 @@ func TestStream_OpenAIChatKeepUsageWhenUserAsked(t *testing.T) {
 	}
 }
 
-// TestStream_MissingUsageNoSpeedSample: the upstream stream has no usage (a plain chat stream, no usage chunk) →
-// res.Usage is nil, the window records **no** output-speed sample (but success rate / first token are unaffected).
+// TestStream_MissingUsageNoSpeedSample: the upstream stream has no usage (a plain chat stream, no
+// usage chunk) → res.Usage is nil, the window records **no** output-speed sample (but success rate
+// / first token are unaffected).
 func TestStream_MissingUsageNoSpeedSample(t *testing.T) {
 	start, content, done := framesOpenAIChat()
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
@@ -126,8 +129,9 @@ func TestStream_MissingUsageNoSpeedSample(t *testing.T) {
 	}
 }
 
-// TestNonStream_ExtractUsageNoSpeedSample: non-streaming, each format's top-level body usage → res.Usage is correct;
-// and the window records **no** first-token / output-speed sample (non-streaming produces neither).
+// TestNonStream_ExtractUsageNoSpeedSample: non-streaming, each format's top-level body usage →
+// res.Usage is correct; and the window records **no** first-token / output-speed sample
+// (non-streaming produces neither).
 func TestNonStream_ExtractUsageNoSpeedSample(t *testing.T) {
 	cases := []struct {
 		name   string

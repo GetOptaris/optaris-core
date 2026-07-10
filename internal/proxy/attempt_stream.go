@@ -13,7 +13,8 @@ import (
 )
 
 // readMsg is one read result the reader goroutine sends to the main loop: data is the newly read
-// raw bytes (a copy), err non-nil means the stream ended / a read error occurred (including io.EOF).
+// raw bytes (a copy), err non-nil means the stream ended / a read error occurred (including
+// io.EOF).
 type readMsg struct {
 	data []byte
 	err  error
@@ -86,7 +87,8 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 
 	if resp.StatusCode != http.StatusOK {
 		if ac != nil {
-			// The reader goroutine hasn't started yet, so reading resp.Body directly is safe: read the full error body (truncated by the response limit).
+			// The reader goroutine hasn't started yet, so reading resp.Body directly is safe: read the full
+			// error body (truncated by the response limit).
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, in.Settings.MaxResponseBodyBytes+1))
 			if int64(len(b)) > in.Settings.MaxResponseBodyBytes {
 				b = b[:in.Settings.MaxResponseBodyBytes]
@@ -182,7 +184,8 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 		return true
 	}
 
-	// classify processes a batch of frames: commit-line decision, timing, end marking. Returns true when termination is decided (res already filled).
+	// classify processes a batch of frames: commit-line decision, timing, end marking. Returns true
+	// when termination is decided (res already filled).
 	classify := func(frames []sse.Frame, now time.Time) (done bool) {
 		for _, f := range frames {
 			cl := classifier.Classify(f, state)
@@ -222,7 +225,8 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 	}
 
 	for {
-		// Pre-commit use T1 (a single deadline, not reset per chunk); post-commit use T2 (reset on each non-ping event).
+		// Pre-commit use T1 (a single deadline, not reset per chunk); post-commit use T2 (reset on each
+		// non-ping event).
 		timeoutC := t1.C
 		if res.Committed {
 			timeoutC = t2.C
@@ -244,7 +248,8 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 			if len(m.data) > 0 {
 				// Capture tee: accumulate the upstream's raw bytes (all of them, pre- and post-commit),
 				// read-only side path — doesn't touch forwarding / timers / ctx. Over MaxResponseBodyBytes,
-				// truncate the diagnostic copy and mark it, **without affecting the full stream forwarded to the user**.
+				// truncate the diagnostic copy and mark it, **without affecting the full stream forwarded to
+				// the user**.
 				if ac != nil && !ac.RespBodyTruncated {
 					if remain := in.Settings.MaxResponseBodyBytes - int64(len(capBody)); remain > 0 {
 						take := m.data
@@ -278,14 +283,16 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 				}
 			}
 			if m.err != nil {
-				// Client disconnect takes priority: a read error caused by the parent ctx being canceled
-				// is not counted as an upstream failure (don't write an in-stream error, don't record a
-				// sample). We only cancel the child ctx on return, so a ctx.Err() appearing mid-run must be a client disconnect.
+				// Client disconnect takes priority: a read error caused by the parent ctx being canceled is not
+				// counted as an upstream failure (don't write an in-stream error, don't record a sample). We
+				// only cancel the child ctx on return, so a ctx.Err() appearing mid-run must be a client
+				// disconnect.
 				if ctx.Err() != nil {
 					res.ClientCanceled = true
 					return res
 				}
-				// Stream end: the tail-frame bytes were already forwarded with the previous chunk, so here we only classify (no re-forwarding).
+				// Stream end: the tail-frame bytes were already forwarded with the previous chunk, so here we
+				// only classify (no re-forwarding).
 				if classify(scanner.Flush(), now) {
 					return res
 				}
@@ -306,7 +313,8 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 	}
 }
 
-// streamEndErr converts the underlying stream-end error into raw error text; a normal EOF (missing end event) gets a readable explanation.
+// streamEndErr converts the underlying stream-end error into raw error text; a normal EOF (missing
+// end event) gets a readable explanation.
 func streamEndErr(err error) string {
 	if err == nil || err == io.EOF {
 		return "upstream connection interrupted"

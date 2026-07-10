@@ -19,7 +19,8 @@ import (
 	"github.com/getoptaris/optaris-core/usage"
 )
 
-// errBodyTooLarge is the sentinel for a request body exceeding the buffer limit (returned by readBuffered).
+// errBodyTooLarge is the sentinel for a request body exceeding the buffer limit (returned by
+// readBuffered).
 var errBodyTooLarge = errors.New("optaris: request body exceeds buffer limit")
 
 // A request's final destination (written into the Completed event's Outcome).
@@ -30,7 +31,8 @@ const (
 	outcomeRejected       = "rejected"        // pre-flight failure (missing route context / 400 / 413 / 404)
 )
 
-// attemptRecord records the result of one attempt made against an upstream (appended one by one in the failover loop).
+// attemptRecord records the result of one attempt made against an upstream (appended one by one in
+// the failover loop).
 type attemptRecord struct {
 	channelID    string
 	model        string
@@ -40,8 +42,10 @@ type attemptRecord struct {
 	passedCommit bool
 }
 
-// requestState is the invisible seam carrier for a single request: created as soon as serve is entered, filled in
-// gradually as the request progresses; each stage fires its Event from it, and the exit (defer) fires Completed and assembles the capture from it. Field-filling responsibility mirrors the original gateway's RequestContext.
+// requestState is the invisible seam carrier for a single request: created as soon as serve is
+// entered, filled in gradually as the request progresses; each stage fires its Event from it, and
+// the exit (defer) fires Completed and assembles the capture from it. Field-filling responsibility
+// mirrors the original gateway's RequestContext.
 type requestState struct {
 	reqID      string
 	receivedAt time.Time
@@ -56,7 +60,8 @@ type requestState struct {
 	outcome    string
 	httpStatus int
 
-	// Capture (filled only when capture is true): A user headers+body + each attempt's B/C (parallel and in the same order as attempts) + D markers.
+	// Capture (filled only when capture is true): A user headers+body + each attempt's B/C (parallel
+	// and in the same order as attempts) + D markers.
 	capture             bool
 	reqHeaders          http.Header
 	reqBody             []byte
@@ -65,8 +70,10 @@ type requestState struct {
 	committedThenFailed bool
 }
 
-// serve is the request-handling pipeline shared by all four formats: read route context → buffer body → extract → group
-// validation → failover proxy. Regardless of success or failure, the deferred emitCompleted fires one Completed event after the response is written (including pre-flight rejections).
+// serve is the request-handling pipeline shared by all four formats: read route context → buffer
+// body → extract → group validation → failover proxy. Regardless of success or failure, the
+// deferred emitCompleted fires one Completed event after the response is written (including
+// pre-flight rejections).
 func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Format) {
 	cur := e.settings.Current()
 
@@ -85,13 +92,15 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Form
 	}
 	defer e.emitCompleted(st) // exit: runs only after the response is written (an ironclad ordering rule), fires Completed + assembles the capture
 
-	// Whether to capture: master switch on + there are subscribers (with no subscribers, capturing is pure waste). Only when enabled does it capture the A headers+body and each attempt's B/C.
+	// Whether to capture: master switch on + there are subscribers (with no subscribers, capturing is
+	// pure waste). Only when enabled does it capture the A headers+body and each attempt's B/C.
 	st.capture = cur.CaptureEnabled && e.hasSubscribers()
 	if st.capture {
 		st.reqHeaders = r.Header.Clone() // A headers: grab before reading the body, so pre-flight failures still keep headers
 	}
 
-	// fail-loud: the consumer did not inject route context via WithRoute (or GroupID is missing) — this is a wiring bug, reported explicitly.
+	// fail-loud: the consumer did not inject route context via WithRoute (or GroupID is missing) —
+	// this is a wiring bug, reported explicitly.
 	if !hasRoute || rctx.GroupID == "" {
 		e.reject(w, st, format, http.StatusUnauthorized, aierr.Unauthorized,
 			"missing route context: inject RouteContext{GroupID} via optaris.WithRoute in your middleware")
@@ -121,7 +130,8 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Form
 	}
 	st.model, st.stream = modelName, stream
 
-	// Session identifier: prefer the consumer-injected one; otherwise the optional hook; otherwise the engine's built-in per-format extraction.
+	// Session identifier: prefer the consumer-injected one; otherwise the optional hook; otherwise the
+	// engine's built-in per-format extraction.
 	if st.session == "" {
 		if e.hooks.ExtractSession != nil {
 			st.session = e.hooks.ExtractSession(format, r, body)
@@ -132,16 +142,19 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Form
 
 	e.emitReceived(st) // Received: model/stream/session known
 
-	// 3. Group validation: the group specified by the route context must exist in the current snapshot.
+	// 3. Group validation: the group specified by the route context must exist in the current
+	//    snapshot.
 	snap := e.cache.Current()
 	if _, ok := snap.Group(rctx.GroupID); !ok {
 		e.reject(w, st, format, http.StatusBadRequest, aierr.InvalidArgument, "the group specified by the route context does not exist")
 		return
 	}
 
-	// 4. Failover orchestration: select an upstream → up to N+1 attempts on the same upstream → all failed → cool down that
-	//    (channel, model) and switch to the next → the T3 soft timeout is only checked at upstream-switch boundaries → all
-	//    failed/timed out returns an aggregated 502. Failure after committing is terminated by the proxy on the already-committed stream and does not enter this loop.
+	// 4. Failover orchestration: select an upstream → up to N+1 attempts on the same upstream → all
+	//    failed → cool down that (channel, model) and switch to the next → the T3 soft timeout is only
+	//    checked at upstream-switch boundaries → all failed/timed out returns an aggregated 502.
+	//    Failure after committing is terminated by the proxy on the already-committed stream and does
+	//    not enter this loop.
 	failed := map[string]bool{}
 
 	ch, err := e.selectNext(snap, rctx.GroupID, modelName, st.session, stream, cur, failed)
@@ -201,24 +214,28 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Form
 			case res.Success:
 				st.outcome, st.httpStatus = outcomeSuccess, http.StatusOK
 				st.usage = res.Usage
-				// Session affinity: only on a clean success, stick the session to the channel that just succeeded and renew the TTL.
+				// Session affinity: only on a clean success, stick the session to the channel that just
+				// succeeded and renew the TTL.
 				if cur.SessionAffinityEnabled && st.session != "" {
 					e.affinity.Bind(rctx.GroupID, st.session, ch.ID, time.Duration(cur.SessionAffinityTTL))
 				}
 			default:
-				// res.Committed && !Success: failed mid-way after committing; the in-stream error was already written by the proxy and the 200 can no longer be changed.
+				// res.Committed && !Success: failed mid-way after committing; the in-stream error was already
+				// written by the proxy and the 200 can no longer be changed.
 				st.outcome, st.httpStatus = outcomeFailed, http.StatusOK
 				st.committedThenFailed = true
 			}
 			return
 		}
 
-		// All N+1 inner attempts were pre-commit failures → cool down that (channel, model), and fold the channel into failed.
+		// All N+1 inner attempts were pre-commit failures → cool down that (channel, model), and fold the
+		// channel into failed.
 		e.cooldown.Set(ch.ID, modelName, e.now().Add(time.Duration(cur.Cooldown)))
 		failed[ch.ID] = true
 		e.emitFailover(st, ch)
 
-		// Upstream-switch boundary check for T3 (soft cap: only compares now >= deadline here, never interrupts the inner retry).
+		// Upstream-switch boundary check for T3 (soft cap: only compares now >= deadline here, never
+		// interrupts the inner retry).
 		if !e.now().Before(deadline) {
 			st.outcome, st.httpStatus = outcomeFailed, http.StatusBadGateway
 			writeFailover502(w, format, st.reqID, true /* timedOut */, st.attempts)
@@ -235,10 +252,12 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Form
 	}
 }
 
-// selectNext picks the next upstream: it excludes already-failed channels and cooled (channel, model) pairs; if
-// excluding only failed channels still leaves candidates but they're all in cooldown, it clears the cooldown on those (channel, model) pairs and reselects. Truly no candidates → ErrNoCandidates.
-// Session affinity (session non-empty and the toggle on) acts as a side-path short-circuit: once the candidate set is
-// computed, if the channel bound in the ledger is still in the candidate set, reuse it directly (skipping scoring).
+// selectNext picks the next upstream: it excludes already-failed channels and cooled (channel,
+// model) pairs; if excluding only failed channels still leaves candidates but they're all in
+// cooldown, it clears the cooldown on those (channel, model) pairs and reselects. Truly no
+// candidates → ErrNoCandidates. Session affinity (session non-empty and the toggle on) acts as a
+// side-path short-circuit: once the candidate set is computed, if the channel bound in the ledger
+// is still in the candidate set, reuse it directly (skipping scoring).
 func (e *Engine) selectNext(snap *cache.Snapshot, groupID, modelName, session string,
 	stream bool, cur settings.Settings, failed map[string]bool) (*model.Channel, error) {
 
@@ -267,8 +286,9 @@ func (e *Engine) selectNext(snap *cache.Snapshot, groupID, modelName, session st
 	return router.Select(scored, cur.ScoreEpsilon, rand.IntN)
 }
 
-// writeFailover502 writes the "all failed before commit" 502: it distinguishes overall timeout (T3) from all-upstreams-
-// failed, with the message attaching every attempted upstream's error. It injects X-Optaris-Request-Id before writing the envelope.
+// writeFailover502 writes the "all failed before commit" 502: it distinguishes overall timeout (T3)
+// from all-upstreams- failed, with the message attaching every attempted upstream's error. It
+// injects X-Optaris-Request-Id before writing the envelope.
 func writeFailover502(w http.ResponseWriter, format model.Format, reqID string, timedOut bool, attempts []attemptRecord) {
 	var b strings.Builder
 	if timedOut {
@@ -287,8 +307,9 @@ func writeFailover502(w http.ResponseWriter, format model.Format, reqID string, 
 	aierr.Write(w, format, http.StatusBadGateway, aierr.Upstream, b.String())
 }
 
-// reject finalizes a pre-flight failure: it sets outcome=rejected + httpStatus, then writes it out with the error
-// envelope of the corresponding format. The Completed event is then emitted via serve's defer exit. It injects X-Optaris-Request-Id before writing the envelope.
+// reject finalizes a pre-flight failure: it sets outcome=rejected + httpStatus, then writes it out
+// with the error envelope of the corresponding format. The Completed event is then emitted via
+// serve's defer exit. It injects X-Optaris-Request-Id before writing the envelope.
 func (e *Engine) reject(w http.ResponseWriter, st *requestState, format model.Format, httpStatus int, kind aierr.Kind, message string) {
 	st.outcome = outcomeRejected
 	st.httpStatus = httpStatus
@@ -296,8 +317,9 @@ func (e *Engine) reject(w http.ResponseWriter, st *requestState, format model.Fo
 	aierr.Write(w, format, httpStatus, kind, message)
 }
 
-// readBuffered reads the request body fully into a buffer, capping it at limit+1 bytes with io.LimitReader: reading
-// more than limit means it exceeds the buffer limit (errBodyTooLarge). The full buffer allows forwarding to be replayed.
+// readBuffered reads the request body fully into a buffer, capping it at limit+1 bytes with
+// io.LimitReader: reading more than limit means it exceeds the buffer limit (errBodyTooLarge). The
+// full buffer allows forwarding to be replayed.
 func readBuffered(r io.Reader, limit int64) ([]byte, error) {
 	buf, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {

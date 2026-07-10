@@ -9,8 +9,9 @@ import (
 	"github.com/getoptaris/optaris-core/model"
 )
 
-// TestAttemptNonStream_Normal: normal non-streaming for all four formats — returns 200 with full JSON
-// → passed through, success, not committed (non-streaming Committed is always false, always safe to retry).
+// TestAttemptNonStream_Normal: normal non-streaming for all four formats — returns 200 with full
+// JSON → passed through, success, not committed (non-streaming Committed is always false, always
+// safe to retry).
 func TestAttemptNonStream_Normal(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -61,7 +62,8 @@ func TestAttemptNonStream_Non200(t *testing.T) {
 	}
 }
 
-// TestAttemptNonStream_BadBody: 200 but the body doesn't match the expected success structure → bad_body, not committed, retryable.
+// TestAttemptNonStream_BadBody: 200 but the body doesn't match the expected success structure →
+// bad_body, not committed, retryable.
 func TestAttemptNonStream_BadBody(t *testing.T) {
 	cases := []struct {
 		name string
@@ -89,8 +91,9 @@ func TestAttemptNonStream_BadBody(t *testing.T) {
 	}
 }
 
-// TestAttemptNonStream_Oversize: upstream response body exceeds the limit → oversize, not committed, retryable (not 413).
-// Set the limit very small and have the mock return a body larger than it.
+// TestAttemptNonStream_Oversize: upstream response body exceeds the limit → oversize, not
+// committed, retryable (not 413). Set the limit very small and have the mock return a body larger
+// than it.
 func TestAttemptNonStream_Oversize(t *testing.T) {
 	big := `{"choices":[{"message":{"content":"` + strings.Repeat("x", 200) + `"}}]}`
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {

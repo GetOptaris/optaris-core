@@ -61,7 +61,8 @@ func TestScannerHalfFrameAcrossFeeds(t *testing.T) {
 }
 
 func TestScannerCRLFAcrossFeeds(t *testing.T) {
-	// \r at the end of the previous Feed, \n at the start of the next — still must handle the \r\n line ending correctly.
+	// \r at the end of the previous Feed, \n at the start of the next — still must handle the \r\n
+	// line ending correctly.
 	var s sse.Scanner
 	if f := s.Feed([]byte("data: x\r")); len(f) != 0 {
 		t.Fatalf("expected no frame mid-feed, got %+v", f)
@@ -82,7 +83,8 @@ func TestScannerCommentBlockNoFrame(t *testing.T) {
 }
 
 func TestScannerFlushTrailingUnterminated(t *testing.T) {
-	// a trailing half-frame not terminated by a blank line at stream end should be emitted by Flush (e.g. a truncated data: [DONE]).
+	// a trailing half-frame not terminated by a blank line at stream end should be emitted by Flush
+	// (e.g. a truncated data: [DONE]).
 	var s sse.Scanner
 	if f := s.Feed([]byte("data: [DONE]")); len(f) != 0 {
 		t.Fatalf("expected no frame before flush, got %+v", f)
@@ -95,8 +97,9 @@ func TestScannerFlushTrailingUnterminated(t *testing.T) {
 }
 
 func TestScannerFlushCRTermination(t *testing.T) {
-	// only a lone \r remains after the data line (the final \n is missing), a typical truncated-\r\n-stream case.
-	// consume("\r") strips \r into a blank line and dispatches in place; Flush must catch this frame rather than swallow it.
+	// only a lone \r remains after the data line (the final \n is missing), a typical
+	// truncated-\r\n-stream case. consume("\r") strips \r into a blank line and dispatches in place;
+	// Flush must catch this frame rather than swallow it.
 	var s sse.Scanner
 	s.Feed([]byte("data: x\n\r"))
 	got := s.Flush()
@@ -107,7 +110,8 @@ func TestScannerFlushCRTermination(t *testing.T) {
 }
 
 func TestScannerFlushAfterTerminatedNoOp(t *testing.T) {
-	// for a normally terminated stream, Flush should not create another frame (no synthesizing an end event).
+	// for a normally terminated stream, Flush should not create another frame (no synthesizing an end
+	// event).
 	var s sse.Scanner
 	s.Feed([]byte("data: {\"x\":1}\n\n"))
 	if f := s.Flush(); len(f) != 0 {

@@ -1,6 +1,6 @@
-// Package cache is the in-process memory cache layer for config-type data (channels /
-// groups), realizing the "hot path reads memory only" convention: every AI request's routing
-// and scoring only read the immutable snapshot here, never touching any storage on the request path.
+// Package cache is the in-process memory cache layer for config-type data (channels / groups),
+// realizing the "hot path reads memory only" convention: every AI request's routing and scoring
+// only read the immutable snapshot here, never touching any storage on the request path.
 //
 // The engine does not touch persistence: the snapshot's contents are loaded wholesale by the
 // consumer via Replace (corresponding to the public API's LoadConfig), and storing / loading

@@ -12,7 +12,8 @@ import (
 	"github.com/getoptaris/optaris-core/settings"
 )
 
-// reqSnapshot is a snapshot of the request elements the mock upstream received (a lock-free value, for test assertions).
+// reqSnapshot is a snapshot of the request elements the mock upstream received (a lock-free value,
+// for test assertions).
 type reqSnapshot struct {
 	method   string
 	path     string
@@ -20,7 +21,8 @@ type reqSnapshot struct {
 	header   http.Header
 }
 
-// captured records the received request inside the mock upstream handler; lock-protected for safe cross-goroutine reads under -race.
+// captured records the received request inside the mock upstream handler; lock-protected for safe
+// cross-goroutine reads under -race.
 type captured struct {
 	mu   sync.Mutex
 	snap reqSnapshot
@@ -38,7 +40,8 @@ func (c *captured) load() reqSnapshot {
 	return c.snap
 }
 
-// mockUpstream starts an httptest.Server that first records the received request, then hands off to fn to produce the response.
+// mockUpstream starts an httptest.Server that first records the received request, then hands off to
+// fn to produce the response.
 func mockUpstream(t testingTB, fn http.HandlerFunc) (*httptest.Server, *captured) {
 	cap := &captured{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,13 +59,16 @@ type testingTB interface {
 	Fatalf(string, ...any)
 }
 
-// testSettings returns the default settings (T1/T2=60s, non-streaming=4m, response-body cap 20MB). Tests override timeouts / caps as needed.
+// testSettings returns the default settings (T1/T2=60s, non-streaming=4m, response-body cap 20MB).
+// Tests override timeouts / caps as needed.
 func testSettings() settings.Settings { return settings.Default() }
 
-// newWindow starts a real stats window (default 10m/60 buckets), for asserting whether samples were recorded.
+// newWindow starts a real stats window (default 10m/60 buckets), for asserting whether samples were
+// recorded.
 func newWindow() *stats.Window { return stats.NewWindow(10*time.Minute, 60, time.Now) }
 
-// mkInput assembles the input for one attempt: the channel BaseURL points at the mock upstream, Original uses the given target/headers/body.
+// mkInput assembles the input for one attempt: the channel BaseURL points at the mock upstream,
+// Original uses the given target/headers/body.
 func mkInput(srvURL string, format model.Format, stream bool, target, body string, hdr map[string]string) Input {
 	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
 	for k, v := range hdr {
@@ -80,7 +86,8 @@ func mkInput(srvURL string, format model.Format, stream bool, target, body strin
 	}
 }
 
-// flush asserts w to a Flusher and flushes (used by the mock upstream to produce a receive-as-you-send stream).
+// flush asserts w to a Flusher and flushes (used by the mock upstream to produce a
+// receive-as-you-send stream).
 func flush(w http.ResponseWriter) {
 	if f, ok := w.(http.Flusher); ok {
 		f.Flush()
@@ -97,9 +104,11 @@ func run(in Input) (*httptest.ResponseRecorder, AttemptResult) {
 // ms wraps a millisecond count into settings.Duration.
 func ms(n int) settings.Duration { return settings.Duration(time.Duration(n) * time.Millisecond) }
 
-// ---- Sample frames for the four formats (aligned with each classifier's decisions in internal/sse) ----
+// ---- Sample frames for the four formats (aligned with each classifier's decisions in
+// internal/sse) ----
 
-// Each returns the three frame texts [start, content, end] (with the SSE trailing blank line included).
+// Each returns the three frame texts [start, content, end] (with the SSE trailing blank line
+// included).
 func framesOpenAIChat() (start, content, end string) {
 	return `data: {"choices":[{"delta":{"role":"assistant"}}]}` + "\n\n",
 		`data: {"choices":[{"delta":{"content":"hi"}}]}` + "\n\n",
@@ -118,13 +127,15 @@ func framesOpenAIResponses() (start, content, end string) {
 		"event: response.completed\n" + `data: {"type":"response.completed","response":{"usage":{"output_tokens":1}}}` + "\n\n"
 }
 
-// Gemini's first real chunk is the start event and often carries content; here it's split into "a start chunk with content only" + "another content
-// chunk" + "an end chunk with finishReason", to make firstContentAt<lastContentAt.
+// Gemini's first real chunk is the start event and often carries content; here it's split into "a
+// start chunk with content only" + "another content chunk" + "an end chunk with finishReason", to
+// make firstContentAt<lastContentAt.
 func framesGemini() (start, content, end string) {
 	return `data: {"candidates":[{"content":{"parts":[{"text":"a"}]}}]}` + "\n\n",
 		`data: {"candidates":[{"content":{"parts":[{"text":"b"}]}}]}` + "\n\n",
 		`data: {"candidates":[{"content":{"parts":[{"text":""}]},"finishReason":"STOP"}]}` + "\n\n"
 }
 
-// claudePing is one Claude ping frame (Ignore), used to verify ping does not participate in decisions / does not reset T2.
+// claudePing is one Claude ping frame (Ignore), used to verify ping does not participate in
+// decisions / does not reset T2.
 const claudePing = "event: ping\ndata: {\"type\":\"ping\"}\n\n"

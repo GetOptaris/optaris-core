@@ -7,7 +7,8 @@ import (
 	"time"
 )
 
-// fakeClock is an advanceable fake clock, driving deterministic verification of TTL expiry / renewal (concurrency-safe, for -race cases).
+// fakeClock is an advanceable fake clock, driving deterministic verification of TTL expiry /
+// renewal (concurrency-safe, for -race cases).
 type fakeClock struct {
 	mu sync.Mutex
 	t  time.Time
@@ -76,7 +77,8 @@ func TestMemory_BindRenews(t *testing.T) {
 	clk.advance(6 * time.Minute) // original expiry was at 10min
 	m.Bind("grp_1", "sess_a", "ch_x", 10*time.Minute)
 
-	// Past the original expiry point (10min), but within the renewed window (6+10=16min) → still a hit.
+	// Past the original expiry point (10min), but within the renewed window (6+10=16min) → still a
+	// hit.
 	clk.advance(5 * time.Minute) // now=11min
 	if _, ok := m.Lookup("grp_1", "sess_a"); !ok {
 		t.Fatal("after renewal, passing the original expiry point should still hit")
@@ -88,7 +90,8 @@ func TestMemory_EvictionRespectsMaxEntries(t *testing.T) {
 	const max = 8
 	m := NewMemory(max, clk.now)
 
-	// Write far more distinct keys than the cap (long TTL, to keep expiry from muddling the eviction path).
+	// Write far more distinct keys than the cap (long TTL, to keep expiry from muddling the eviction
+	// path).
 	for i := 0; i < max*5; i++ {
 		m.Bind("grp_1", fmt.Sprintf("sess_%d", i), "ch_x", time.Hour)
 		if n := m.size(); n > max {
@@ -111,7 +114,8 @@ func TestMemory_EvictionPrefersExpired(t *testing.T) {
 	}
 	clk.advance(2 * time.Minute) // all expired
 
-	// Write one more new key: evictIfFull should reclaim expired entries first to free a slot, and the new key hits.
+	// Write one more new key: evictIfFull should reclaim expired entries first to free a slot, and the
+	// new key hits.
 	m.Bind("grp_1", "fresh", "ch_y", time.Hour)
 	if got, ok := m.Lookup("grp_1", "fresh"); !ok || got != "ch_y" {
 		t.Fatalf("the newly written fresh should hit: got=%q ok=%v", got, ok)

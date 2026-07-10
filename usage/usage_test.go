@@ -18,7 +18,8 @@ func eq(t *testing.T, got *Normalized, want Normalized) {
 	}
 }
 
-// feedStream feeds several "event data carrying usage" into a format's accumulator and returns the normalized result.
+// feedStream feeds several "event data carrying usage" into a format's accumulator and returns the
+// normalized result.
 func feedStream(format model.Format, datas ...string) *Normalized {
 	a := NewAccumulator(format)
 	for _, d := range datas {
@@ -30,7 +31,8 @@ func feedStream(format model.Format, datas ...string) *Normalized {
 // ---- Per-format mapping: streaming accumulation ----
 
 func TestClaudeStreamMapping(t *testing.T) {
-	// message_start carries input + cache read + cache_creation 5m/1h; message_delta carries output (take last value).
+	// message_start carries input + cache read + cache_creation 5m/1h; message_delta carries output
+	// (take last value).
 	start := `{"type":"message_start","message":{"usage":{` +
 		`"input_tokens":100,"cache_read_input_tokens":20,` +
 		`"cache_creation":{"ephemeral_5m_input_tokens":7,"ephemeral_1h_input_tokens":3}}}}`
@@ -47,7 +49,8 @@ func TestClaudeStreamMapping(t *testing.T) {
 }
 
 func TestOpenAIChatStreamMapping(t *testing.T) {
-	// trailing usage chunk: choices empty, top-level usage. cached counts into cache_read and is deducted from input.
+	// trailing usage chunk: choices empty, top-level usage. cached counts into cache_read and is
+	// deducted from input.
 	data := `{"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":40,` +
 		`"prompt_tokens_details":{"cached_tokens":30},` +
 		`"completion_tokens_details":{"reasoning_tokens":12}}}`
@@ -75,7 +78,8 @@ func TestOpenAIResponsesStreamMapping(t *testing.T) {
 }
 
 func TestGeminiStreamMapping(t *testing.T) {
-	// Gemini API: candidatesTokenCount already includes thinking → output does not add thoughts, reasoning takes it.
+	// Gemini API: candidatesTokenCount already includes thinking → output does not add thoughts,
+	// reasoning takes it.
 	data := `{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{` +
 		`"promptTokenCount":2152,"cachedContentTokenCount":2027,` +
 		`"candidatesTokenCount":710,"thoughtsTokenCount":702,"totalTokenCount":3564}}`

@@ -10,8 +10,8 @@ import (
 	"github.com/getoptaris/optaris-core/model"
 )
 
-// TestWrite_OpenAIEnvelope verifies the OpenAI envelope structure: 401 carries invalid_api_key, param is always null;
-// 400's code is null.
+// TestWrite_OpenAIEnvelope verifies the OpenAI envelope structure: 401 carries invalid_api_key,
+// param is always null; 400's code is null.
 func TestWrite_OpenAIEnvelope(t *testing.T) {
 	rec := httptest.NewRecorder()
 	Write(rec, model.FormatOpenAIChat, http.StatusUnauthorized, Unauthorized, "no")
@@ -60,7 +60,8 @@ func TestWrite_OpenAIEnvelope(t *testing.T) {
 	}
 }
 
-// TestWrite_ClaudeEnvelope verifies the Claude envelope structure: top-level type=="error", error.type varies with kind.
+// TestWrite_ClaudeEnvelope verifies the Claude envelope structure: top-level type=="error",
+// error.type varies with kind.
 func TestWrite_ClaudeEnvelope(t *testing.T) {
 	rec := httptest.NewRecorder()
 	Write(rec, model.FormatClaude, http.StatusUnauthorized, Unauthorized, "no")
@@ -90,7 +91,8 @@ func TestWrite_ClaudeEnvelope(t *testing.T) {
 	}
 }
 
-// TestWrite_GeminiEnvelope verifies the Gemini envelope structure: code is a number consistent with HTTP, status varies with kind.
+// TestWrite_GeminiEnvelope verifies the Gemini envelope structure: code is a number consistent with
+// HTTP, status varies with kind.
 func TestWrite_GeminiEnvelope(t *testing.T) {
 	cases := []struct {
 		status int
@@ -125,8 +127,9 @@ func TestWrite_GeminiEnvelope(t *testing.T) {
 	}
 }
 
-// TestWriteStream verifies the per-format shapes of post-commit in-stream errors: no status code written, Claude carries event: error,
-// OpenAI has no [DONE], Gemini code=502/UNAVAILABLE, and each frame ends with a blank line.
+// TestWriteStream verifies the per-format shapes of post-commit in-stream errors: no status code
+// written, Claude carries event: error, OpenAI has no [DONE], Gemini code=502/UNAVAILABLE, and each
+// frame ends with a blank line.
 func TestWriteStream(t *testing.T) {
 	// Claude: event: error + data:{envelope(api_error)}.
 	rec := httptest.NewRecorder()

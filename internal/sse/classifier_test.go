@@ -12,8 +12,9 @@ type want struct {
 	ignore, start, content, first, end, usage bool
 }
 
-// classifyStream feeds the constructed sample stream into a Scanner, then classifies each frame with the matching format classifier (a
-// brand-new ParseState per stream), returning the frames and classification results.
+// classifyStream feeds the constructed sample stream into a Scanner, then classifies each frame
+// with the matching format classifier (a brand-new ParseState per stream), returning the frames and
+// classification results.
 func classifyStream(t *testing.T, format model.Format, raw string) ([]sse.Frame, []sse.Classification) {
 	t.Helper()
 	frames := feedAll(raw)
@@ -44,7 +45,8 @@ func checkWants(t *testing.T, cs []sse.Classification, wants []want) {
 	}
 }
 
-// startAndFirstContentDistinct asserts the start frame and the first-content frame are not the same frame (Claude/Responses/Gemini).
+// startAndFirstContentDistinct asserts the start frame and the first-content frame are not the same
+// frame (Claude/Responses/Gemini).
 func startAndFirstContentDistinct(t *testing.T, cs []sse.Classification) {
 	t.Helper()
 	startIdx, firstIdx := -1, -1
@@ -130,7 +132,8 @@ func TestOpenAIResponsesNormalFlow(t *testing.T) {
 }
 
 func TestGeminiNormalFlow(t *testing.T) {
-	// Synthesize "first chunk has empty parts, only the second chunk has content" so the start frame != the first-content frame.
+	// Synthesize "first chunk has empty parts, only the second chunk has content" so the start frame
+	// != the first-content frame.
 	raw := "" +
 		"data: {\"candidates\":[{\"content\":{\"parts\":[],\"role\":\"model\"},\"index\":0}]}\n\n" +
 		"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hello\"}],\"role\":\"model\"},\"index\":0}]}\n\n" +
@@ -222,7 +225,8 @@ func TestMissingEndNoIsEnd(t *testing.T) {
 	}
 }
 
-// ---- usage location: assert Usage lands on the correct frame and hands out the entire event data ----
+// ---- usage location: assert Usage lands on the correct frame and hands out the entire event data
+// ----
 
 func TestUsageLocation(t *testing.T) {
 	t.Run("claude: message_start + message_delta", func(t *testing.T) {
@@ -258,7 +262,8 @@ func TestUsageLocation(t *testing.T) {
 	})
 }
 
-// assertUsageOn asserts the presence of Usage on the specified frames, and that when non-nil it hands out exactly the entire event data.
+// assertUsageOn asserts the presence of Usage on the specified frames, and that when non-nil it
+// hands out exactly the entire event data.
 func assertUsageOn(t *testing.T, frames []sse.Frame, cs []sse.Classification, wantUsage map[int]bool) {
 	t.Helper()
 	for i, c := range cs {
@@ -275,8 +280,9 @@ func assertUsageOn(t *testing.T, frames []sse.Frame, cs []sse.Classification, wa
 // ---- OpenAI Chat reasoning delta counted as content ----
 
 func TestOpenAIChatReasoning(t *testing.T) {
-	// A reasoning model first emits reasoning_content (chain-of-thought), then the real content; first content should land on the first reasoning delta,
-	// not wait for the real content (otherwise the router's first-token timing would count the entire thinking time).
+	// A reasoning model first emits reasoning_content (chain-of-thought), then the real content; first
+	// content should land on the first reasoning delta, not wait for the real content (otherwise the
+	// router's first-token timing would count the entire thinking time).
 	raw := "" +
 		"data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n" +
 		"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"thinking\"}}]}\n\n" +
@@ -313,7 +319,8 @@ func TestMalformedJSONInert(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			_, cs := classifyStream(t, c.format, c.raw)
-			// malformed frame is all false; the following valid frame is still start+firstContent, proving state was not advanced.
+			// malformed frame is all false; the following valid frame is still start+firstContent, proving
+			// state was not advanced.
 			checkWants(t, cs, []want{
 				{},
 				{start: true, content: true, first: true},
@@ -354,8 +361,9 @@ func TestEventOmittedFallback(t *testing.T) {
 // ---- Gemini pure error chunk is not marked IsStart ----
 
 func TestGeminiErrorChunkNotStart(t *testing.T) {
-	// A top-level error chunk (no candidates / usageMetadata) is not a start event and should be all false —
-	// an "error-only stream" thus has no IsStart, letting the proxy judge it a pre-commit failure.
+	// A top-level error chunk (no candidates / usageMetadata) is not a start event and should be all
+	// false — an "error-only stream" thus has no IsStart, letting the proxy judge it a pre-commit
+	// failure.
 	raw := "data: {\"error\":{\"code\":500,\"message\":\"boom\"}}\n\n"
 	_, cs := classifyStream(t, model.FormatGemini, raw)
 	checkWants(t, cs, []want{{}})

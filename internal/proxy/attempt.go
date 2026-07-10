@@ -12,7 +12,8 @@ import (
 	"github.com/getoptaris/optaris-core/usage"
 )
 
-// Failure classification: feeds AttemptRecord.FailureClass / request events. An empty string means success.
+// Failure classification: feeds AttemptRecord.FailureClass / request events. An empty string means
+// success.
 const (
 	failTransport         = "transport"          // sending the request / connection failed
 	failStatus            = "status"             // response status not 200
@@ -42,15 +43,17 @@ type Input struct {
 	Capture  bool              // whether to capture: only when enabled are request/response headers and bodies collected (disabled = zero extra cost on the hot path)
 	ReqID    string            // this request's ID (rc.ReqID): written back as the X-Optaris-Request-Id header on a successful response
 
-	// OnCommitted is called synchronously once when this attempt crosses the commit line (writes out 200, locks in the upstream). Streaming only, may be nil.
-	// It lets the upper layer surface "commit" — an instant point buried inside proxy — as a real-time observability event.
+	// OnCommitted is called synchronously once when this attempt crosses the commit line (writes out
+	// 200, locks in the upstream). Streaming only, may be nil. It lets the upper layer surface
+	// "commit" — an instant point buried inside proxy — as a real-time observability event.
 	OnCommitted func()
-	// OnFirstToken is called synchronously once when the first content token arrives in streaming (ms = milliseconds from attempt start to first token).
-	// Streaming only, may be nil.
+	// OnFirstToken is called synchronously once when the first content token arrives in streaming (ms
+	// = milliseconds from attempt start to first token). Streaming only, may be nil.
 	OnFirstToken func(ms int64)
 }
 
-// AttemptResult is the result of a single-upstream attempt, used by failover orchestration, usage / output-speed extraction, and event recording.
+// AttemptResult is the result of a single-upstream attempt, used by failover orchestration, usage /
+// output-speed extraction, and event recording.
 type AttemptResult struct {
 	Committed      bool              // whether the commit line was crossed (streaming received a start event; always false for non-streaming)
 	Success        bool              // crossed the commit line and finished fully and normally
@@ -65,9 +68,12 @@ type AttemptResult struct {
 	StrippedUsage  bool              // whether the usage chunk injected for stats was stripped (marker D: the final response body has one fewer usage chunk than the upstream response)
 }
 
-// AttemptCapture is the raw capture data of a single attempt (non-nil only when in.Capture is enabled): B (the request
-// headers/body sent upstream) + C (the upstream response headers/body). Headers are **raw and unredacted** (they contain the upstream's real key) — redaction is done uniformly at the aiapi egress,
-// proxy is only responsible for collecting. RespBody is taken from the upstream's raw bytes (before usageStripWriter strips anything), which is exactly what C needs.
+// AttemptCapture is the raw capture data of a single attempt (non-nil only when in.Capture is
+// enabled): B (the request headers/body sent upstream) + C (the upstream response headers/body).
+// Headers are **raw and unredacted** (they contain the upstream's real key) — redaction is done
+// uniformly at the aiapi egress, proxy is only responsible for collecting. RespBody is taken from
+// the upstream's raw bytes (before usageStripWriter strips anything), which is exactly what C
+// needs.
 type AttemptCapture struct {
 	UpstreamURL       string      // the actual upstream URL requested (with query; key unredacted)
 	ReqHeaders        http.Header // request headers sent upstream (raw, with the rewritten auth field)
@@ -78,13 +84,16 @@ type AttemptCapture struct {
 	RespBodyTruncated bool        // whether RespBody was truncated for exceeding MaxResponseBodyBytes
 }
 
-// Attempt performs a single pure-forwarding attempt against one upstream. Streaming follows "buffer until the start event (T1) → commit → receive-and-flush (T2, filtering
-// pings) → normal finish on the end event"; non-streaming follows "wait for the full body (response timeout, LimitReader caps the size) → parse and validate".
-// On a mid-stream failure after commit, a format-specific in-stream error is written on the already-committed stream and it is terminated. When the attempt ends it feeds one stats sample on its own
-// (except on client disconnect).
+// Attempt performs a single pure-forwarding attempt against one upstream. Streaming follows "buffer
+// until the start event (T1) → commit → receive-and-flush (T2, filtering pings) → normal finish on
+// the end event"; non-streaming follows "wait for the full body (response timeout, LimitReader caps
+// the size) → parse and validate". On a mid-stream failure after commit, a format-specific
+// in-stream error is written on the already-committed stream and it is terminated. When the attempt
+// ends it feeds one stats sample on its own (except on client disconnect).
 //
-// ctx should be the user request's r.Context(): when the client disconnects it is canceled, the upstream request is canceled with it and the connection is released,
-// so no more tokens are burned for nothing; ctx.Err() distinguishes "user actively disconnected" from "upstream failure".
+// ctx should be the user request's r.Context(): when the client disconnects it is canceled, the
+// upstream request is canceled with it and the connection is released, so no more tokens are burned
+// for nothing; ctx.Err() distinguishes "user actively disconnected" from "upstream failure".
 func Attempt(ctx context.Context, w http.ResponseWriter, in Input) AttemptResult {
 	var res AttemptResult
 	if in.Stream {
@@ -96,10 +105,12 @@ func Attempt(ctx context.Context, w http.ResponseWriter, in Input) AttemptResult
 	return res
 }
 
-// recordSample feeds this attempt into the stats window. Client disconnects are not counted (no sample, no cooldown).
-// Success rate + first token are always fed; the output-speed sample supplies OutputTokens/DurationMs only when "streaming + has usage and output>0 + the time gap
-// between the first and last content events >0". Non-streaming / missing usage / gap≤0 supplies nothing —
-// Window.Record has the same guard internally on the speed terms; checking it early here avoids pointlessly taking addresses.
+// recordSample feeds this attempt into the stats window. Client disconnects are not counted (no
+// sample, no cooldown). Success rate + first token are always fed; the output-speed sample supplies
+// OutputTokens/DurationMs only when "streaming + has usage and output>0 + the time gap between the
+// first and last content events >0". Non-streaming / missing usage / gap≤0 supplies nothing —
+// Window.Record has the same guard internally on the speed terms; checking it early here avoids
+// pointlessly taking addresses.
 func recordSample(in Input, res AttemptResult) {
 	if res.ClientCanceled {
 		return
@@ -141,7 +152,8 @@ func snippet(b []byte) string {
 	return string(b)
 }
 
-// resetTimer safely resets a timer that may have already fired: Stop first, drain the stale value from the channel if it already fired, then Reset.
+// resetTimer safely resets a timer that may have already fired: Stop first, drain the stale value
+// from the channel if it already fired, then Reset.
 func resetTimer(t *time.Timer, d time.Duration) {
 	if !t.Stop() {
 		select {

@@ -53,7 +53,8 @@ func attemptNonStream(ctx context.Context, w http.ResponseWriter, in Input) (res
 
 	if resp.StatusCode != http.StatusOK {
 		if ac != nil {
-			// Capture: read the full error body (truncated by the response limit); RawErr still capped at 2KB.
+			// Capture: read the full error body (truncated by the response limit); RawErr still capped at
+			// 2KB.
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, in.Settings.MaxResponseBodyBytes+1))
 			if int64(len(b)) > in.Settings.MaxResponseBodyBytes {
 				b = b[:in.Settings.MaxResponseBodyBytes]
@@ -109,9 +110,11 @@ func attemptNonStream(ctx context.Context, w http.ResponseWriter, in Input) (res
 			res.FailClass, res.RawErr = failBadBody, snippet(rr.body)
 			return res
 		}
-		// Normalized usage taken from the top level of the full body (non-streaming produces no first-token / output-speed sample).
+		// Normalized usage taken from the top level of the full body (non-streaming produces no
+		// first-token / output-speed sample).
 		res.Usage = usage.ExtractNonStream(in.Format, rr.body)
-		// Validation passed → pass through. Don't set Content-Length manually (we hold decompressed plaintext; leave it to net/http to decide).
+		// Validation passed → pass through. Don't set Content-Length manually (we hold decompressed
+		// plaintext; leave it to net/http to decide).
 		copyRespHeaders(w, resp, in.ReqID)
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(rr.body)

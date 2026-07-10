@@ -5,13 +5,14 @@ import (
 	"strings"
 )
 
-// openAIChatClassifier classifies the OpenAI Chat Completions stream. This format has no event: field —
-// it is all `data: {json}`, ending with `data: [DONE]`.
+// openAIChatClassifier classifies the OpenAI Chat Completions stream. This format has no event:
+// field — it is all `data: {json}`, ending with `data: [DONE]`.
 //
 //	start   : first chunk with a non-empty delta (may be just a role delta)
 //	content : delta has a non-empty content / reasoning_content / reasoning or tool_calls
 //	end     : data: [DONE]
-//	usage   : chunk whose top-level usage is non-null (the include_usage last chunk; choices is usually empty)
+//	usage   : chunk whose top-level usage is non-null (the include_usage last chunk; choices is
+//	          usually empty)
 type openAIChatClassifier struct{}
 
 type openAIChatChunk struct {
@@ -57,8 +58,9 @@ func (openAIChatClassifier) Classify(frame Frame, state *ParseState) Classificat
 	markStart(&c, state) // carrying a delta means the start event (first time)
 	var d openAIChatDelta
 	if json.Unmarshal(delta, &d) == nil {
-		// content / reasoning delta / tool_calls — any non-empty one counts as "truly carrying content", consistent with how Claude
-		// treats thinking_delta as content — otherwise first-token timing for reasoning models would be skewed late.
+		// content / reasoning delta / tool_calls — any non-empty one counts as "truly carrying content",
+		// consistent with how Claude treats thinking_delta as content — otherwise first-token timing for
+		// reasoning models would be skewed late.
 		if nonEmpty(d.Content) || nonEmpty(d.ReasoningContent) || nonEmpty(d.Reasoning) || jsonPresent(d.ToolCalls) {
 			markContent(&c, state)
 		}
