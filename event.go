@@ -29,7 +29,7 @@ const (
 )
 
 // Event is the payload of one lifecycle callback. Depending on Phase, only the relevant fields are
-// meaningful (e.g. the attempt-level fields ChannelID/Attempt only have values at
+// meaningful (e.g. Attempt only has a value at the attempt stages
 // AttemptStart/FirstToken/Committed/AttemptEnd/Failover).
 type Event struct {
 	Phase Phase
@@ -42,10 +42,11 @@ type Event struct {
 	Model     string
 	Stream    bool
 
-	// Attempt-level (AttemptStart / FirstToken / Committed / AttemptEnd / Failover)
+	// Channel (AttemptStart / FirstToken / Committed / AttemptEnd / Failover; also Completed, where
+	// these carry the served / last-attempted channel — empty on a pre-flight rejection).
 	ChannelID   string
 	ChannelName string
-	Attempt     int // which attempt within this upstream (0-based)
+	Attempt     int // which attempt within this upstream (0-based); attempt stages only, not Completed
 
 	// Result (AttemptEnd / Completed)
 	Success      bool

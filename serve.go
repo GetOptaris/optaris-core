@@ -60,6 +60,12 @@ type requestState struct {
 	outcome    string
 	httpStatus int
 
+	// Channel that served (or last attempted) this request, recorded on every attempt so the
+	// Completed summary can report it. On success it is the winning upstream; on all-failed it is
+	// the last one tried; on a pre-flight rejection it stays empty (no channel was ever chosen).
+	channelID   string
+	channelName string
+
 	// Capture (filled only when capture is true): A user headers+body + each attempt's B/C (parallel
 	// and in the same order as attempts) + D markers.
 	capture             bool
@@ -171,6 +177,7 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Form
 		done := false
 		for i := 0; i <= n; i++ {
 			idx := i
+			st.channelID, st.channelName = ch.ID, ch.Name // record the channel served/last-attempted for the Completed summary
 			e.emitAttemptStart(st, ch, idx)
 			res = proxy.Attempt(r.Context(), w, proxy.Input{
 				Channel:      ch,

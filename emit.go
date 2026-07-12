@@ -90,6 +90,7 @@ func (e *Engine) emitFailover(st *requestState, cooled *model.Channel) {
 // Completed summary event and assembling the capture.
 func (e *Engine) emitCompleted(st *requestState) {
 	ev := st.base(PhaseCompleted, e)
+	ev.ChannelID, ev.ChannelName = st.channelID, st.channelName // base() omits these; carry the served channel into the summary
 	ev.Outcome = st.outcome
 	ev.HTTPStatus = st.httpStatus
 	ev.Usage = st.usage
