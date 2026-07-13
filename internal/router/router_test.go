@@ -63,7 +63,7 @@ func TestCandidatesFiltersAll(t *testing.T) {
 	snap := newSnapshot(t, channels, groups)
 
 	cooled := func(id, _ string) bool { return id == "ch_cooled" }
-	got := Candidates(snap, "grp_1", "gpt-4o", cooled)
+	got := Candidates(snap, "grp_1", "gpt-4o", "", cooled)
 	if g := ids(got); len(g) != 1 || g[0] != "ch_ok" {
 		t.Errorf("only ch_ok should remain, got %v", g)
 	}
@@ -84,7 +84,7 @@ func TestCandidatesPreservesGroupOrder(t *testing.T) {
 	// rather than a random map order).
 	g, _ := snap.Group("grp_1")
 	want := g.ChannelIDs
-	got := ids(Candidates(snap, "grp_1", "gpt-4o", notCooled))
+	got := ids(Candidates(snap, "grp_1", "gpt-4o", "", notCooled))
 	if len(got) != len(want) {
 		t.Fatalf("count should match, want %v got %v", want, got)
 	}
@@ -98,7 +98,7 @@ func TestCandidatesPreservesGroupOrder(t *testing.T) {
 
 func TestCandidatesGroupNotFound(t *testing.T) {
 	snap := newSnapshot(t, nil, nil)
-	if got := Candidates(snap, "grp_missing", "m", notCooled); got != nil {
+	if got := Candidates(snap, "grp_missing", "m", "", notCooled); got != nil {
 		t.Errorf("missing group should return nil, got %v", ids(got))
 	}
 }
@@ -108,13 +108,46 @@ func TestCandidatesNoneMatch(t *testing.T) {
 	groups := []model.Group{{ID: "grp_1", ChannelIDs: []string{"ch_a"}, CreatedAt: ts, UpdatedAt: ts}}
 	snap := newSnapshot(t, channels, groups)
 
-	got := Candidates(snap, "grp_1", "gpt-4o", notCooled)
+	got := Candidates(snap, "grp_1", "gpt-4o", "", notCooled)
 	if got != nil {
 		t.Errorf("no candidates should return nil, got %v", ids(got))
 	}
 	// No candidates → Select returns a distinguishable error.
 	if _, err := Select(Score(got, "gpt-4o", fakeSource{}, weights(), true), 0.01, panicPick); !errors.Is(err, ErrNoCandidates) {
 		t.Errorf("Select on empty candidates should return ErrNoCandidates, got %v", err)
+	}
+}
+
+func TestCandidatesClientAllowlist(t *testing.T) {
+	mods := []string{"gpt-4o"}
+	open := sampleCh("ch_open", mods, true) // no allowlist → all clients
+	restricted := sampleCh("ch_cc", mods, true)
+	restricted.AllowedClients = []string{"claude_code"} // only claude_code
+	channels := []model.Channel{open, restricted}
+	groups := []model.Group{{ID: "grp_1", ChannelIDs: []string{"ch_open", "ch_cc"}, CreatedAt: ts, UpdatedAt: ts}}
+	snap := newSnapshot(t, channels, groups)
+
+	cases := []struct {
+		name       string
+		clientType string
+		want       []string
+	}{
+		{"allowed client sees both", "claude_code", []string{"ch_open", "ch_cc"}},
+		{"other client excluded from restricted", "codex", []string{"ch_open"}},
+		{"unknown client excluded from restricted", "", []string{"ch_open"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ids(Candidates(snap, "grp_1", "gpt-4o", tc.clientType, notCooled))
+			if len(got) != len(tc.want) {
+				t.Fatalf("want %v, got %v", tc.want, got)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Fatalf("want %v, got %v", tc.want, got)
+				}
+			}
+		})
 	}
 }
 

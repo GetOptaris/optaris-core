@@ -26,9 +26,11 @@ type Weights struct {
 }
 
 // ClientRule is a single client rule: it matches when the UA contains **all** substrings in
-// Strings, and on a match this request's retry count is set to N. The rule list is ordered, and the
-// first match wins (see Settings.ResolveN).
+// Strings. The rule list is ordered and the first match wins. A match sets this request's retry
+// count to N (see Settings.ResolveN) and identifies the client as Name (see Settings.ClassifyClient);
+// Name is the stable client-type identifier referenced by Channel.AllowedClients.
 type ClientRule struct {
+	Name    string   `json:"name"` // client-type identifier (referenced by Channel.AllowedClients)
 	Strings []string `json:"strings"`
 	N       int      `json:"n"`
 }
@@ -73,8 +75,8 @@ func Default() Settings {
 		StatsWindow:   Duration(10 * time.Minute),
 		DefaultRetryN: 3,
 		ClientRules: []ClientRule{
-			{Strings: []string{"claude"}, N: 0}, // Claude Code, UA looks like claude-cli/x.y.z
-			{Strings: []string{"codex"}, N: 0},
+			{Name: "claude_code", Strings: []string{"claude"}, N: 0}, // Claude Code, UA looks like claude-cli/x.y.z
+			{Name: "codex", Strings: []string{"codex"}, N: 0},
 		},
 		Cooldown:             Duration(20 * time.Second),
 		MaxRequestBodyBytes:  20 * 1024 * 1024,
@@ -105,6 +107,19 @@ func (s Settings) ResolveN(ua string) int {
 		}
 	}
 	return s.DefaultRetryN
+}
+
+// ClassifyClient classifies the client from the UA: it scans client rules in order and returns the
+// first matching rule's Name; returns "" when none match (unknown client). Case-sensitive substring
+// containment, the same matching as ResolveN. The returned name is what Channel.AllowedClients is
+// matched against during routing.
+func (s Settings) ClassifyClient(ua string) string {
+	for _, r := range s.ClientRules {
+		if containsAll(ua, r.Strings) {
+			return r.Name
+		}
+	}
+	return ""
 }
 
 // containsAll reports whether ua contains all substrings in subs (an empty subs counts as a match).

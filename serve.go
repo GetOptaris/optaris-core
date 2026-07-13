@@ -54,6 +54,7 @@ type requestState struct {
 	model      string
 	groupID    string
 	ua         string
+	clientType string
 	session    string
 	attempts   []attemptRecord
 	usage      *usage.Normalized
@@ -96,7 +97,8 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Form
 		groupID:    rctx.GroupID,
 		session:    rctx.SessionID,
 	}
-	defer e.emitCompleted(st) // exit: runs only after the response is written (an ironclad ordering rule), fires Completed + assembles the capture
+	st.clientType = cur.ClassifyClient(st.ua) // client identity from the UA, used to filter channels that restrict their client allowlist
+	defer e.emitCompleted(st)                 // exit: runs only after the response is written (an ironclad ordering rule), fires Completed + assembles the capture
 
 	// Whether to capture: master switch on + there are subscribers (with no subscribers, capturing is
 	// pure waste). Only when enabled does it capture the A headers+body and each attempt's B/C.
@@ -163,7 +165,7 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Form
 	//    not enter this loop.
 	failed := map[string]bool{}
 
-	ch, err := e.selectNext(snap, rctx.GroupID, modelName, st.session, stream, cur, failed)
+	ch, err := e.selectNext(snap, rctx.GroupID, modelName, st.clientType, st.session, stream, cur, failed)
 	if errors.Is(err, router.ErrNoCandidates) {
 		e.reject(w, st, format, http.StatusBadRequest, aierr.InvalidArgument, "no available channel in the group supports the requested model")
 		return
@@ -249,7 +251,7 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Form
 			return
 		}
 
-		next, err := e.selectNext(snap, rctx.GroupID, modelName, st.session, stream, cur, failed)
+		next, err := e.selectNext(snap, rctx.GroupID, modelName, st.clientType, st.session, stream, cur, failed)
 		if errors.Is(err, router.ErrNoCandidates) {
 			st.outcome, st.httpStatus = outcomeFailed, http.StatusBadGateway
 			writeFailover502(w, format, st.reqID, false /* exhausted */, st.attempts)
@@ -265,14 +267,14 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Form
 // candidates → ErrNoCandidates. Session affinity (session non-empty and the toggle on) acts as a
 // side-path short-circuit: once the candidate set is computed, if the channel bound in the ledger
 // is still in the candidate set, reuse it directly (skipping scoring).
-func (e *Engine) selectNext(snap *cache.Snapshot, groupID, modelName, session string,
+func (e *Engine) selectNext(snap *cache.Snapshot, groupID, modelName, clientType, session string,
 	stream bool, cur settings.Settings, failed map[string]bool) (*model.Channel, error) {
 
 	cooledOrFailed := func(chID, m string) bool { return failed[chID] || e.cooldown.Cooled(chID, m) }
-	cands := router.Candidates(snap, groupID, modelName, cooledOrFailed)
+	cands := router.Candidates(snap, groupID, modelName, clientType, cooledOrFailed)
 	if len(cands) == 0 {
 		failedOnly := func(chID, m string) bool { return failed[chID] }
-		cands = router.Candidates(snap, groupID, modelName, failedOnly)
+		cands = router.Candidates(snap, groupID, modelName, clientType, failedOnly)
 		if len(cands) == 0 {
 			return nil, router.ErrNoCandidates
 		}

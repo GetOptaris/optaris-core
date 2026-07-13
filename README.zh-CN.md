@@ -60,6 +60,7 @@ func main() {
 			APIKey:  "sk-upstream-secret",     // 上游凭证，转发时换入
 			Models:  []string{"gpt-4o"},       // 该渠道支持的模型（精确匹配）
 			Enabled: true,
+			// AllowedClients: []string{"claude_code"}, // 可选：把该渠道限定给特定客户端类型（为空 = 全部放行）
 		}},
 		Groups: []model.Group{{
 			ID:         "grp_default",
@@ -112,9 +113,9 @@ func auth(next http.Handler) http.Handler {
 
 `Config` 就是引擎的全部世界——它在内存里持有的那份完整快照。
 
-- **`model.Channel`**——一个上游。自带 `BaseURL` + `APIKey`（转发时换入的凭证）、它支持的 `Models` 列表（**精确字符串匹配**）、一个 `PriceWeight` 和 `Enabled` 开关。id 由使用方生成（`ch_` 前缀），引擎从不铸造 id。
+- **`model.Channel`**——一个上游。自带 `BaseURL` + `APIKey`（转发时换入的凭证）、它支持的 `Models` 列表（**精确字符串匹配**）、一个 `PriceWeight`、`Enabled` 开关，以及可选的 `AllowedClients` 允许列表（为空 = 所有客户端；非空 = 仅列出的客户端类型可用该渠道，见[路由是怎么工作的](#路由是怎么工作的)）。id 由使用方生成（`ch_` 前缀），引擎从不铸造 id。
 - **`model.Group`**——一组渠道（`ChannelIDs`）。一个请求恰好路由到一个 group；候选就是这个 group 里支持所请求模型的那些渠道。
-- **`settings.Settings`**——全局可调项：路由权重、ε、统计窗口、重试次数 `N` + 客户端规则、冷却时长、请求体大小上限、四个超时、会话亲和开关、抓包开关。`settings.Default()` 给你一套合理的基线。它的 JSON tag（snake_case）就是对外的配置契约，可以直接序列化进你自己的存储。
+- **`settings.Settings`**——全局可调项：路由权重、ε、统计窗口、重试次数 `N` + 客户端规则、冷却时长、请求体大小上限、四个超时、会话亲和开关、抓包开关。客户端规则会把请求的 User-Agent 归类成一个具名的客户端类型，它同时驱动每个请求的重试次数 `N` 和每个渠道的 `AllowedClients` 过滤。`settings.Default()` 给你一套合理的基线。它的 JSON tag（snake_case）就是对外的配置契约，可以直接序列化进你自己的存储。
 
 配置对引擎而言是只读的。持久化归你：从你的存储读配置，用 `New` 或 `LoadConfig` 载入；配置变更时先保存，再把新 `Config` 载入。`Snapshot()` 把当前配置读回来。
 
@@ -155,7 +156,7 @@ Received → (AttemptStart → [FirstToken] → [Committed] → AttemptEnd → [
 
 对每个请求，`selectNext` 跑一条纯决策链（`internal/router` 全是可单测的纯逻辑）：
 
-1. **候选（Candidates）**——group 里支持所请求模型（精确匹配）、已启用、且未处于冷却/失败的渠道。
+1. **候选（Candidates）**——group 里支持所请求模型（精确匹配）、已启用、放行该请求客户端类型（渠道的 `AllowedClients`，由 User-Agent 经客户端规则归类；为空 = 所有客户端）、且未处于冷却/失败的渠道。
 2. **会话亲和短路**——若亲和开启且该会话仍绑定在某个候选上，直接复用（跳过评分）。把会话粘到同一上游可最大化 prompt 缓存命中。
 3. **评分（Score）**——由四个按比例归一化的指标算出落在 `(0,1]` 的加权分：价格（静态，越低越好）+ 成功率 + 首 token 延迟 + 输出速度（动态，按 `(渠道, 模型)`）。非流式退化为价格 + 成功率。冷启动指标按最优计分，不会扭曲归一化。
 4. **选择（Select）**——取最大值；与之相差在 `ScoreEpsilon` 之内的算平局，用注入的随机源打破（ε-greedy）。

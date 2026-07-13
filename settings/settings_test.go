@@ -18,6 +18,22 @@ func TestResolveN(t *testing.T) {
 	}
 }
 
+func TestClassifyClient(t *testing.T) {
+	s := Default() // ClientRules: claude→claude_code, codex→codex
+	cases := map[string]string{
+		"claude-cli/1.2.3":    "claude_code",
+		"codex/0.1":           "codex",
+		"my-claude-wrapper/9": "claude_code", // substring containment counts as a match
+		"Mozilla/5.0":         "",            // no rule matches → unknown client
+		"":                    "",
+	}
+	for ua, want := range cases {
+		if got := s.ClassifyClient(ua); got != want {
+			t.Errorf("ClassifyClient(%q) = %q, want %q", ua, got, want)
+		}
+	}
+}
+
 func TestResolveNAllStringsMustMatch(t *testing.T) {
 	s := Settings{
 		DefaultRetryN: 5,

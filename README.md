@@ -60,6 +60,7 @@ func main() {
 			APIKey:  "sk-upstream-secret",     // upstream credential, swapped in on forward
 			Models:  []string{"gpt-4o"},       // models this channel serves (exact match)
 			Enabled: true,
+			// AllowedClients: []string{"claude_code"}, // optional: restrict this channel to specific client types (empty = all)
 		}},
 		Groups: []model.Group{{
 			ID:         "grp_default",
@@ -113,9 +114,9 @@ func auth(next http.Handler) http.Handler {
 
 `Config` is the engine's entire world — the full snapshot it holds in memory.
 
-- **`model.Channel`** — one upstream. Carries its own `BaseURL` + `APIKey` (the credential swapped in on forward), the list of `Models` it serves (**exact string match**), a `PriceWeight`, and an `Enabled` flag. IDs are consumer-generated (`ch_` prefix); the engine never mints IDs.
+- **`model.Channel`** — one upstream. Carries its own `BaseURL` + `APIKey` (the credential swapped in on forward), the list of `Models` it serves (**exact string match**), a `PriceWeight`, an `Enabled` flag, and an optional `AllowedClients` allowlist (empty = every client; non-empty = only the listed client types may use this channel — see [How routing works](#how-routing-works)). IDs are consumer-generated (`ch_` prefix); the engine never mints IDs.
 - **`model.Group`** — a set of channels (`ChannelIDs`). A request routes to exactly one group; candidates are that group's channels that serve the requested model.
-- **`settings.Settings`** — global tunables: routing weights, ε, stats window, retry `N` + client rules, cooldown, body-size caps, the four timeouts, session-affinity switches, and capture switches. `settings.Default()` gives you a sane baseline. Its JSON tags (snake_case) are the external config contract, so you can serialize it straight into your own store.
+- **`settings.Settings`** — global tunables: routing weights, ε, stats window, retry `N` + client rules, cooldown, body-size caps, the four timeouts, session-affinity switches, and capture switches. Client rules classify a request's User-Agent into a named client type, which drives both the per-request retry `N` and each channel's `AllowedClients` filter. `settings.Default()` gives you a sane baseline. Its JSON tags (snake_case) are the external config contract, so you can serialize it straight into your own store.
 
 Config is read-only to the engine. You own persistence: read config from your store, `New` or `LoadConfig` it in; when it changes, save it, then load the new `Config`. `Snapshot()` reads the current config back out.
 
@@ -156,7 +157,7 @@ Received → (AttemptStart → [FirstToken] → [Committed] → AttemptEnd → [
 
 For each request, `selectNext` runs a pure decision chain (all of `internal/router` is unit-testable pure logic):
 
-1. **Candidates** — channels in the group that serve the requested model (exact match), are enabled, and aren't cooled/failed.
+1. **Candidates** — channels in the group that serve the requested model (exact match), are enabled, permit the request's client type (a channel's `AllowedClients`, classified from the User-Agent via client rules; empty = all clients), and aren't cooled/failed.
 2. **Session affinity short-circuit** — if affinity is on and the session is still bound to a candidate, reuse it directly (skip scoring). Sticking a session to one upstream maximizes prompt-cache hits.
 3. **Score** — a weighted score in `(0,1]` from four ratio-normalized metrics: price (static, lower better) + success rate + first-token latency + output speed (dynamic, per `(channel, model)`). Non-streaming degrades to price + success. Cold-start metrics score as the optimum and don't skew the normalization.
 4. **Select** — take the max; anything within `ScoreEpsilon` of it is a tie, broken by an injected random pick (ε-greedy).

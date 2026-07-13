@@ -7,7 +7,7 @@
 // The stats window and cooldown state for dynamic metrics live in internal/stats. Typical
 // call chain (during entry-point assembly):
 //
-//	cands := router.Candidates(snap, groupID, model, cooldown.Cooled)
+//	cands := router.Candidates(snap, groupID, model, clientType, cooldown.Cooled)
 //	scored := router.Score(cands, model, window, settings.Weights, stream)
 //	ch, err := router.Select(scored, settings.ScoreEpsilon, rand.IntN)
 package router
@@ -25,17 +25,21 @@ import (
 var ErrNoCandidates = errors.New("router: no usable candidate channel")
 
 // Candidates filters the candidate channels within a group out of the snapshot: those that
-// support the requested model (exact string match), are not manually disabled, and are not
-// cooled down. **Does not filter by request format** — format is not a channel config field;
-// which format a request should take is determined by the model + upstream capability, and a
-// mismatch is treated as a user config problem (it fails on forwarding and triggers an upstream
-// switch). Returned in the group's ChannelIDs order (stable, so upper layers and tests can
-// assert on it). Returns nil when the group is missing or has no candidates.
+// support the requested model (exact string match), are not manually disabled, permit the request's
+// client type (see allowsClient), and are not cooled down. **Does not filter by request format** —
+// format is not a channel config field; which format a request should take is determined by the
+// model + upstream capability, and a mismatch is treated as a user config problem (it fails on
+// forwarding and triggers an upstream switch). Returned in the group's ChannelIDs order (stable, so
+// upper layers and tests can assert on it). Returns nil when the group is missing or has no
+// candidates.
+//
+// clientType is the classified client identity (see settings.Settings.ClassifyClient); "" means an
+// unknown client, which is excluded from any channel that declares a non-empty allowlist.
 //
 // cooled is the predicate for "is this (channel, model) cooling down" (production passes
 // stats.Cooldown.Cooled, tests pass a stub), inverting the dependency so router does not couple
 // to the concrete type of the cooldown component.
-func Candidates(snap *cache.Snapshot, groupID, modelName string, cooled func(channelID, model string) bool) []*model.Channel {
+func Candidates(snap *cache.Snapshot, groupID, modelName, clientType string, cooled func(channelID, model string) bool) []*model.Channel {
 	g, ok := snap.Group(groupID)
 	if !ok {
 		return nil
@@ -47,6 +51,9 @@ func Candidates(snap *cache.Snapshot, groupID, modelName string, cooled func(cha
 			continue
 		}
 		if !supportsModel(ch, modelName) {
+			continue
+		}
+		if !allowsClient(ch, clientType) {
 			continue
 		}
 		if cooled(chID, modelName) {
@@ -90,6 +97,21 @@ func Select(scores []Scored, eps float64, pick func(n int) int) (*model.Channel,
 func supportsModel(ch *model.Channel, m string) bool {
 	for _, x := range ch.Models {
 		if x == m {
+			return true
+		}
+	}
+	return false
+}
+
+// allowsClient reports whether the channel permits this client type. An empty AllowedClients means
+// no restriction (all clients allowed); otherwise the client type must be listed by name (an unknown
+// client, clientType == "", never matches a non-empty allowlist).
+func allowsClient(ch *model.Channel, clientType string) bool {
+	if len(ch.AllowedClients) == 0 {
+		return true
+	}
+	for _, c := range ch.AllowedClients {
+		if c == clientType {
 			return true
 		}
 	}
