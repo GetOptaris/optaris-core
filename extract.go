@@ -66,8 +66,8 @@ func parseBodyModelStream(body []byte) (modelName string, stream bool) {
 // Dispatched by format — the two clients differ in where the session id lives:
 //   - OpenAI Chat / Responses (Codex CLI): HTTP header session_id (the community is pushing to
 //     rename it to session-id, so try both).
-//   - Claude Messages (Claude Code): metadata.user_id in the body (derived by hashing session_id
-//     etc.; stable within a session, changes across sessions).
+//   - Claude Messages (Claude Code): metadata.user_id in the body — a JSON object string whose
+//     inner session_id we unwrap; stable within a session, changes across sessions.
 //   - Gemini / others: no session concept, returns "".
 //
 // ⚠️ Field names risk version drift (depending on the client version); if they drift, the consumer
@@ -86,8 +86,15 @@ func extractSession(r *http.Request, format model.Format, body []byte) string {
 	}
 }
 
-// parseClaudeSession best-effort parses metadata.user_id from the Claude body (tolerates bad JSON /
-// missing fields by returning empty).
+// parseClaudeSession best-effort parses the session identifier from the Claude body's
+// metadata.user_id. Claude Code sets user_id to a JSON object string, e.g.
+//
+//	{"device_id":"...","account_uuid":"...","session_id":"ebf6a0f7-..."}
+//
+// so we unwrap the inner session_id when present. Otherwise — older/other clients put a plain
+// opaque string there, or a JSON object without session_id — we fall back to the raw user_id
+// verbatim (still stable within a session, which is all affinity needs). Tolerates bad JSON /
+// missing fields by returning empty.
 func parseClaudeSession(body []byte) string {
 	var b struct {
 		Metadata struct {
@@ -95,5 +102,17 @@ func parseClaudeSession(body []byte) string {
 		} `json:"metadata"`
 	}
 	_ = json.Unmarshal(body, &b)
-	return b.Metadata.UserID
+	userID := b.Metadata.UserID
+	if userID == "" {
+		return ""
+	}
+	// Claude Code nests identifiers inside a JSON object string; unwrap the per-session id when
+	// present, otherwise keep the raw user_id verbatim.
+	var inner struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := json.Unmarshal([]byte(userID), &inner); err == nil && inner.SessionID != "" {
+		return inner.SessionID
+	}
+	return userID
 }
