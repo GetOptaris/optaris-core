@@ -312,3 +312,30 @@ func TestSessionAffinityStickiness(t *testing.T) {
 		t.Fatalf("affinity not sticky: a=%d b=%d, want one of them 4 and the other 0", a.Hits(), b.Hits())
 	}
 }
+
+// Channel client allowlist: a channel restricted to a client type serves only matching clients; a
+// non-matching or unknown client finds no candidate and gets a 400. Client identity is classified
+// from the User-Agent by the default client rules (claude → claude_code, codex → codex).
+func TestChannelClientAllowlist(t *testing.T) {
+	up := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
+	cfg := singleChannelConfig("g1", "ch1", up.URL(), "test-model")
+	cfg.Channels[0].AllowedClients = []string{"claude_code"}
+	te := newTestEngine(t, cfg)
+
+	call := func(ua string) (int, string) {
+		c := callFor(model.FormatOpenAIChat, "test-model", false)
+		c.headers["User-Agent"] = ua
+		resp, body := te.call(t, c, "g1", "", "")
+		return resp.StatusCode, body
+	}
+
+	if code, body := call("claude-cli/1.0"); code != http.StatusOK {
+		t.Fatalf("claude_code client should be served: status = %d, body = %s", code, body)
+	}
+	if code, _ := call("codex/1.0"); code != http.StatusBadRequest {
+		t.Fatalf("codex client should get no candidate: status = %d, want 400", code)
+	}
+	if code, _ := call("Go-http-client/1.1"); code != http.StatusBadRequest {
+		t.Fatalf("unknown client should get no candidate: status = %d, want 400", code)
+	}
+}
