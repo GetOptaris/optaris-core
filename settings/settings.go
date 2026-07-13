@@ -75,7 +75,11 @@ func Default() Settings {
 		StatsWindow:   Duration(10 * time.Minute),
 		DefaultRetryN: 3,
 		ClientRules: []ClientRule{
-			{Name: "claude_code", Strings: []string{"claude"}, N: 0}, // Claude Code, UA looks like claude-cli/x.y.z
+			// Order matters: ClassifyClient/ResolveN return on the first match. Claude Desktop's UA
+			// (claude-desktop-3p) also contains "claude", so its more specific rule must precede the
+			// broader claude_code rule, or Desktop would be misclassified as Claude Code.
+			{Name: "claude_desktop", Strings: []string{"claude-desktop-3p"}, N: 0}, // Claude Desktop third-party API
+			{Name: "claude_code", Strings: []string{"claude"}, N: 0},               // Claude Code, UA looks like claude-cli/x.y.z
 			{Name: "codex", Strings: []string{"codex"}, N: 0},
 		},
 		Cooldown:             Duration(20 * time.Second),
