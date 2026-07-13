@@ -39,7 +39,9 @@ type Channel struct {
 	Enabled     bool     // whether enabled (disabled ≠ deleted; config and stats are retained)
 	// AllowedClients is the client-type allowlist: empty = all clients allowed; non-empty = only these
 	// client types may use this channel (matched by name against the settings client rules that
-	// classify the request's User-Agent).
+	// classify the request's User-Agent). Each entry must exactly match a settings.ClientRule.Name; a
+	// name no rule produces (a typo, or client rules that predate the Name field) makes this channel
+	// unreachable for every client.
 	AllowedClients []string
 	CreatedAt      time.Time // creation time
 	UpdatedAt      time.Time // last update time

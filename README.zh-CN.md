@@ -115,7 +115,7 @@ func auth(next http.Handler) http.Handler {
 
 - **`model.Channel`**——一个上游。自带 `BaseURL` + `APIKey`（转发时换入的凭证）、它支持的 `Models` 列表（**精确字符串匹配**）、一个 `PriceWeight`、`Enabled` 开关，以及可选的 `AllowedClients` 允许列表（为空 = 所有客户端；非空 = 仅列出的客户端类型可用该渠道，见[路由是怎么工作的](#路由是怎么工作的)）。id 由使用方生成（`ch_` 前缀），引擎从不铸造 id。
 - **`model.Group`**——一组渠道（`ChannelIDs`）。一个请求恰好路由到一个 group；候选就是这个 group 里支持所请求模型的那些渠道。
-- **`settings.Settings`**——全局可调项：路由权重、ε、统计窗口、重试次数 `N` + 客户端规则、冷却时长、请求体大小上限、四个超时、会话亲和开关、抓包开关。客户端规则会把请求的 User-Agent 归类成一个具名的客户端类型，它同时驱动每个请求的重试次数 `N` 和每个渠道的 `AllowedClients` 过滤。`settings.Default()` 给你一套合理的基线。它的 JSON tag（snake_case）就是对外的配置契约，可以直接序列化进你自己的存储。
+- **`settings.Settings`**——全局可调项：路由权重、ε、统计窗口、重试次数 `N` + 客户端规则、冷却时长、请求体大小上限、四个超时、会话亲和开关、抓包开关。客户端规则会把请求的 User-Agent 归类成一个具名的客户端类型，它同时驱动每个请求的重试次数 `N` 和每个渠道的 `AllowedClients` 过滤。渠道 `AllowedClients` 里的每个名字都必须与某条规则的 `Name` 精确一致；对不上的名字（拼错，或早于 `Name` 字段的旧客户端规则）会让该渠道对所有客户端都不可达。`settings.Default()` 给你一套合理的基线。它的 JSON tag（snake_case）就是对外的配置契约，可以直接序列化进你自己的存储。
 
 配置对引擎而言是只读的。持久化归你：从你的存储读配置，用 `New` 或 `LoadConfig` 载入；配置变更时先保存，再把新 `Config` 载入。`Snapshot()` 把当前配置读回来。
 

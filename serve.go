@@ -167,7 +167,7 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Form
 
 	ch, err := e.selectNext(snap, rctx.GroupID, modelName, st.clientType, st.session, stream, cur, failed)
 	if errors.Is(err, router.ErrNoCandidates) {
-		e.reject(w, st, format, http.StatusBadRequest, aierr.InvalidArgument, "no available channel in the group supports the requested model")
+		e.reject(w, st, format, http.StatusBadRequest, aierr.InvalidArgument, "no available channel in the group can serve this request")
 		return
 	}
 
