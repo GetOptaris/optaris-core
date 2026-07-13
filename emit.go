@@ -32,14 +32,27 @@ func (e *Engine) emit(ev Event) {
 // base fills one stage's Event with the request-level common fields.
 func (st *requestState) base(phase Phase, ev *Engine) Event {
 	return Event{
-		Phase:     phase,
-		At:        ev.now(),
-		ReqID:     st.reqID,
-		GroupID:   st.groupID,
-		SessionID: st.session,
-		Model:     st.model,
-		Stream:    st.stream,
+		Phase:      phase,
+		At:         ev.now(),
+		ReqID:      st.reqID,
+		GroupID:    st.groupID,
+		SessionID:  st.session,
+		ClientType: st.clientType,
+		Model:      st.model,
+		Stream:     st.stream,
 	}
+}
+
+// upstreamsTried counts the distinct upstream channels attempted (retries against the same channel
+// are not double-counted). 0 when no channel was ever attempted (pre-flight rejection).
+func (st *requestState) upstreamsTried() int {
+	seen := map[string]struct{}{}
+	for _, a := range st.attempts {
+		if a.channelID != "" {
+			seen[a.channelID] = struct{}{}
+		}
+	}
+	return len(seen)
 }
 
 func (e *Engine) emitReceived(st *requestState) {
@@ -94,6 +107,7 @@ func (e *Engine) emitCompleted(st *requestState) {
 	ev.Outcome = st.outcome
 	ev.HTTPStatus = st.httpStatus
 	ev.Usage = st.usage
+	ev.UpstreamsTried = st.upstreamsTried()
 	ev.Capture = e.buildCapture(st)
 	e.emit(ev)
 }
