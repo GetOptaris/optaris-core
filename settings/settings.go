@@ -56,15 +56,12 @@ type Settings struct {
 	NonStreamTimeout     Duration     `json:"non_stream_timeout"`      // non-streaming response timeout
 	T2IdleTimeout        Duration     `json:"t2_idle_timeout"`         // T2 streaming idle timeout (post-commit)
 	T3FailoverTimeout    Duration     `json:"t3_failover_timeout"`     // T3 overall failover timeout
-	EventRetentionLimit  int64        `json:"event_retention_limit"`   // event retention limit
-	EventAlertRatio      float64      `json:"event_alert_ratio"`       // near-limit alert threshold (0–1)
 
 	SessionAffinityEnabled bool     `json:"session_affinity_enabled"` // session affinity master switch (on by default; degrades automatically when there's no session)
 	SessionAffinityTTL     Duration `json:"session_affinity_ttl"`     // session affinity idle TTL (renewed on each success; anchored to the upstream cache window)
 
-	CaptureEnabled        bool   `json:"capture_enabled"`         // request capture master switch (off by default; an on-demand diagnostic capability)
-	CaptureMode           string `json:"capture_mode"`            // capture scope: failed_only (default) / all
-	CaptureRetentionBytes int64  `json:"capture_retention_bytes"` // capture store retention limit (bytes; 0 = unlimited)
+	CaptureEnabled bool   `json:"capture_enabled"` // request capture master switch (off by default; an on-demand diagnostic capability)
+	CaptureMode    string `json:"capture_mode"`    // capture scope: failed_only (default) / all
 }
 
 // Default returns the built-in default values for every setting.
@@ -89,15 +86,12 @@ func Default() Settings {
 		NonStreamTimeout:     Duration(4 * time.Minute),
 		T2IdleTimeout:        Duration(60 * time.Second),
 		T3FailoverTimeout:    Duration(5 * time.Minute),
-		EventRetentionLimit:  1_000_000,
-		EventAlertRatio:      0.8,
 
 		SessionAffinityEnabled: true,                       // on by default: degrades automatically without a session, low risk
 		SessionAffinityTTL:     Duration(10 * time.Minute), // anchored to the upstream cache window (Anthropic 5min / OpenAI 5–10min), with headroom
 
-		CaptureEnabled:        false,
-		CaptureMode:           CaptureModeFailedOnly,
-		CaptureRetentionBytes: 5 << 30, // 5 GiB; captures.db shares a directory with the config/event stores, FIFO by bytes to keep a full disk from dragging down the main store
+		CaptureEnabled: false,
+		CaptureMode:    CaptureModeFailedOnly,
 	}
 }
 
