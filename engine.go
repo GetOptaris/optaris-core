@@ -16,6 +16,7 @@
 package optaris
 
 import (
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -97,6 +98,36 @@ func (e *Engine) Snapshot() Config {
 		groups = append(groups, *g)
 	}
 	return Config{Channels: channels, Groups: groups, Settings: e.settings.Current()}
+}
+
+// GroupModels returns the de-duplicated, sorted set of model ids the given group can serve: the
+// union of Models over the group's enabled member channels. It mirrors the enabled-only filter and
+// exact-match model semantics of the request router (see internal/router.Candidates), but
+// deliberately ignores runtime cooldown and the client allowlist — it answers "what models does
+// this group declare", which is what a client-facing model listing (e.g. GET /v1/models) reports.
+// Returns an empty (non-nil) slice when the group is missing or empty.
+func (e *Engine) GroupModels(groupID string) []string {
+	snap := e.cache.Current()
+	g, ok := snap.Group(groupID)
+	if !ok {
+		return []string{}
+	}
+	seen := make(map[string]struct{})
+	for _, chID := range g.ChannelIDs {
+		ch, ok := snap.Channel(chID)
+		if !ok || !ch.Enabled {
+			continue
+		}
+		for _, m := range ch.Models {
+			seen[m] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for m := range seen {
+		out = append(out, m)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // OnEvent registers a lifecycle subscriber. The callback is invoked **synchronously** within the

@@ -55,6 +55,40 @@ func TestLoadConfigReplacesSnapshot(t *testing.T) {
 	}
 }
 
+func TestGroupModels(t *testing.T) {
+	eng := optaris.New(optaris.Config{
+		Channels: []model.Channel{
+			{ID: "ch1", Models: []string{"m2", "m1", "shared"}, Enabled: true},
+			{ID: "ch2", Models: []string{"m3", "shared"}, Enabled: true}, // "shared" overlaps ch1
+			{ID: "ch3", Models: []string{"disabled-only"}, Enabled: false},
+			{ID: "ch4", Models: []string{"other-group"}, Enabled: true},
+		},
+		Groups: []model.Group{
+			{ID: "g1", ChannelIDs: []string{"ch1", "ch2", "ch3"}},
+			{ID: "empty", ChannelIDs: []string{}},
+		},
+		Settings: settings.Default(),
+	})
+
+	got := eng.GroupModels("g1")
+	want := []string{"m1", "m2", "m3", "shared"} // deduped (shared once) + sorted, disabled ch3 excluded
+	if len(got) != len(want) {
+		t.Fatalf("GroupModels(g1) = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("GroupModels(g1) = %v, want %v", got, want)
+		}
+	}
+
+	if got := eng.GroupModels("empty"); len(got) != 0 {
+		t.Fatalf("GroupModels(empty) = %v, want []", got)
+	}
+	if got := eng.GroupModels("missing"); got == nil || len(got) != 0 {
+		t.Fatalf("GroupModels(missing) = %v, want non-nil empty slice", got)
+	}
+}
+
 func TestWithRouteRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	if _, ok := optaris.RouteFrom(ctx); ok {
