@@ -67,6 +67,9 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 		ac.UpstreamURL = req.URL.String()
 		ac.ReqHeaders = req.Header.Clone()
 		ac.ReqBody = fwdBody // the body actually sent (for OpenAI Chat streaming, after injecting include_usage)
+		if in.OnUpstreamRequest != nil {
+			in.OnUpstreamRequest(ac) // surface B (request sent upstream) before awaiting the response
+		}
 	}
 
 	sentAt := time.Now()

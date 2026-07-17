@@ -50,6 +50,13 @@ type Input struct {
 	// OnFirstToken is called synchronously once when the first content token arrives in streaming (ms
 	// = milliseconds from attempt start to first token). Streaming only, may be nil.
 	OnFirstToken func(ms int64)
+	// OnUpstreamRequest is called synchronously once, right after the gateway→upstream request (B) has
+	// been built and is about to be sent, before its response is awaited. Fired only when Capture is
+	// on, may be nil. The passed AttemptCapture has only B populated (UpstreamURL / ReqHeaders /
+	// ReqBody; RespStatus is still 0); it lets the upper layer surface the in-flight upstream request
+	// in the live "in progress" view. The callee must copy any fields it retains — the proxy keeps
+	// mutating this same struct (filling the response) after the call returns.
+	OnUpstreamRequest func(b *AttemptCapture)
 }
 
 // AttemptResult is the result of a single-upstream attempt, used by failover orchestration, usage /
