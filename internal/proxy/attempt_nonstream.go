@@ -34,6 +34,9 @@ func attemptNonStream(ctx context.Context, w http.ResponseWriter, in Input) (res
 		ac.UpstreamURL = req.URL.String()
 		ac.ReqHeaders = req.Header.Clone()
 		ac.ReqBody = in.Body
+		if in.OnUpstreamRequest != nil {
+			in.OnUpstreamRequest(ac) // surface B (request sent upstream) before awaiting the response
+		}
 	}
 
 	resp, err := sharedClient.Do(req)

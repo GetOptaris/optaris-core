@@ -63,13 +63,19 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 		res.FailClass, res.RawErr = failTransport, trunc(err.Error())
 		return res
 	}
+	// Anchor the first-token clock here, before the capture/OnUpstreamRequest work: the callback emits
+	// synchronously to all subscribers, and a slow subscriber must not inflate the first-token metric
+	// (it feeds routing scores, not just the live view).
+	sentAt := time.Now()
 	if ac != nil {
 		ac.UpstreamURL = req.URL.String()
 		ac.ReqHeaders = req.Header.Clone()
 		ac.ReqBody = fwdBody // the body actually sent (for OpenAI Chat streaming, after injecting include_usage)
+		if in.OnUpstreamRequest != nil {
+			in.OnUpstreamRequest(ac) // surface B (request sent upstream) before awaiting the response
+		}
 	}
 
-	sentAt := time.Now()
 	resp, err := sharedClient.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

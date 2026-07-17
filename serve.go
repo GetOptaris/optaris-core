@@ -75,6 +75,14 @@ type requestState struct {
 	captures            []proxy.AttemptCapture
 	strippedUsage       bool
 	committedThenFailed bool
+
+	// pendingCapture holds the in-flight attempt's B (gateway→upstream request) — set once the request
+	// is sent upstream, before its response arrives, and cleared as soon as the attempt returns (its
+	// full B/C then lives in captures). Only the live snapshot reads it; the final capture is built
+	// purely from captures. pendingChannelID/pendingModel label that in-flight attempt.
+	pendingCapture   *proxy.AttemptCapture
+	pendingChannelID string
+	pendingModel     string
 }
 
 // serve is the request-handling pipeline shared by all four formats: read route context → buffer
@@ -194,7 +202,15 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, format model.Form
 				ReqID:        st.reqID,
 				OnCommitted:  func() { e.emitCommitted(st, ch, idx) },
 				OnFirstToken: func(ms int64) { e.emitFirstToken(st, ch, idx, ms) },
+				OnUpstreamRequest: func(b *proxy.AttemptCapture) {
+					// Copy the B fields now: the proxy fills the response into this same struct
+					// afterward, and the store marshals asynchronously, so it must not hold the live pointer.
+					st.pendingCapture = &proxy.AttemptCapture{UpstreamURL: b.UpstreamURL, ReqHeaders: b.ReqHeaders, ReqBody: b.ReqBody}
+					st.pendingChannelID, st.pendingModel = ch.ID, modelName
+					e.emitUpstreamRequest(st, ch, idx)
+				},
 			})
+			st.pendingCapture = nil // attempt returned; its full B/C now comes from res.Capture below
 			st.attempts = append(st.attempts, attemptRecord{
 				channelID:    ch.ID,
 				model:        modelName,

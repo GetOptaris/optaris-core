@@ -11,21 +11,22 @@ import (
 // each stage; the consumer switches on Phase to decide which ones to care about and which to record
 // into logs / billing.
 //
-// A typical sequence for one request: Received → (AttemptStart → [FirstToken] → [Committed] →
-// AttemptEnd → [Failover])* → Completed. Completed fires exactly once for **every** request
-// (including pre-flight rejections), the natural subscription point for "one request, one summary"
-// (caring only about it reproduces the traditional per-request event); the other stages are for
-// real-time tracking.
+// A typical sequence for one request: Received → (AttemptStart → [UpstreamRequest] → [FirstToken] →
+// [Committed] → AttemptEnd → [Failover])* → Completed. Completed fires exactly once for **every**
+// request (including pre-flight rejections), the natural subscription point for "one request, one
+// summary" (caring only about it reproduces the traditional per-request event); the other stages
+// are for real-time tracking.
 type Phase int
 
 const (
-	PhaseReceived     Phase = iota // request received and parsed (model/stream/session known)
-	PhaseAttemptStart              // starting one attempt against some upstream
-	PhaseFirstToken                // this attempt received its first content token (streaming only)
-	PhaseCommitted                 // this attempt passed the commit line (wrote 200, locked in the upstream; streaming only)
-	PhaseAttemptEnd                // this attempt ended (success / failure)
-	PhaseFailover                  // the current upstream was cooled down, about to switch to the next
-	PhaseCompleted                 // request final state (fired after the response is fully written to the user, carrying the summary and capture)
+	PhaseReceived        Phase = iota // request received and parsed (model/stream/session known)
+	PhaseAttemptStart                 // starting one attempt against some upstream
+	PhaseUpstreamRequest              // the gateway→upstream request (B) has been sent, response not yet received (live-capture point)
+	PhaseFirstToken                   // this attempt received its first content token (streaming only)
+	PhaseCommitted                    // this attempt passed the commit line (wrote 200, locked in the upstream; streaming only)
+	PhaseAttemptEnd                   // this attempt ended (success / failure)
+	PhaseFailover                     // the current upstream was cooled down, about to switch to the next
+	PhaseCompleted                    // request final state (fired after the response is fully written to the user, carrying the summary and capture)
 )
 
 // Event is the payload of one lifecycle callback. Depending on Phase, only the relevant fields are
@@ -65,9 +66,15 @@ type Event struct {
 	// do not increment it.
 	UpstreamsTried int
 
-	// Diagnostic capture: non-nil at the Completed stage only when Settings.CaptureEnabled, there are
-	// subscribers, and (in failed_only mode) this request is worth recording. Body is plaintext, auth
-	// headers are redacted.
+	// Diagnostic capture. Non-nil in two distinct shapes:
+	//   - On the progress stages (Received / UpstreamRequest / AttemptEnd): a **live partial**
+	//     snapshot of what is known so far — A (client→gateway), each finished attempt's B/C, and the
+	//     in-flight attempt's B (RespStatus 0). No failed_only filter is applied; it exists purely to
+	//     drive the "in progress" view. Populated only when Settings.CaptureEnabled and there are
+	//     subscribers.
+	//   - On Completed: the **final** capture, subject to the failed_only filter (nil for a clean
+	//     success in failed_only mode). This is the one worth archiving.
+	// Body is plaintext, auth headers are redacted, in both shapes.
 	Capture *CaptureData
 }
 

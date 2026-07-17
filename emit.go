@@ -56,12 +56,28 @@ func (st *requestState) upstreamsTried() int {
 }
 
 func (e *Engine) emitReceived(st *requestState) {
-	e.emit(st.base(PhaseReceived, e))
+	ev := st.base(PhaseReceived, e)
+	if st.capture {
+		ev.Capture = e.buildLiveCapture(st) // A is known now — surface it live
+	}
+	e.emit(ev)
 }
 
 func (e *Engine) emitAttemptStart(st *requestState, ch *model.Channel, attempt int) {
 	ev := st.base(PhaseAttemptStart, e)
 	ev.ChannelID, ev.ChannelName, ev.Attempt = ch.ID, ch.Name, attempt
+	e.emit(ev)
+}
+
+// emitUpstreamRequest fires when the gateway→upstream request (B) has been sent but its response
+// isn't in yet, carrying a live snapshot that includes the in-flight B (RespStatus 0). It lets the
+// control plane show "request sent upstream, awaiting response" — the prime hanging-upstream case.
+func (e *Engine) emitUpstreamRequest(st *requestState, ch *model.Channel, attempt int) {
+	ev := st.base(PhaseUpstreamRequest, e)
+	ev.ChannelID, ev.ChannelName, ev.Attempt = ch.ID, ch.Name, attempt
+	if st.capture {
+		ev.Capture = e.buildLiveCapture(st)
+	}
 	e.emit(ev)
 }
 
@@ -90,6 +106,9 @@ func (e *Engine) emitAttemptEnd(st *requestState, ch *model.Channel, attempt int
 	if res.Success {
 		ev.Usage = res.Usage
 	}
+	if st.capture {
+		ev.Capture = e.buildLiveCapture(st) // this attempt's B/C is now in st.captures — surface it live
+	}
 	e.emit(ev)
 }
 
@@ -114,7 +133,7 @@ func (e *Engine) emitCompleted(st *requestState) {
 
 // buildCapture assembles the collected raw headers/bodies into the public CaptureData (headers
 // redacted, body plaintext). Returns nil when capture wasn't armed, or when this request isn't
-// worth recording under failed_only mode.
+// worth recording under failed_only mode. This is the **final** capture, the one worth archiving.
 func (e *Engine) buildCapture(st *requestState) *CaptureData {
 	if !st.capture {
 		return nil
@@ -128,6 +147,46 @@ func (e *Engine) buildCapture(st *requestState) *CaptureData {
 		StrippedUsage:       st.strippedUsage,
 		CommittedThenFailed: st.committedThenFailed,
 	}
+	cd.Attempts = e.captureAttempts(st)
+	return cd
+}
+
+// buildLiveCapture assembles the partial capture known so far, for the live in-progress view: A
+// (client→gateway) + every finished attempt's B/C + the in-flight attempt's B (response not yet
+// received, RespStatus 0). Unlike buildCapture it applies **no** failed_only filter — the live view
+// always shows what is known; whether the request ends up worth archiving is decided later, at
+// Completed. Headers redacted, body plaintext, exactly like buildCapture.
+func (e *Engine) buildLiveCapture(st *requestState) *CaptureData {
+	if !st.capture {
+		return nil
+	}
+	cd := &CaptureData{
+		ReqHeaders:          redactHeader(st.reqHeaders),
+		ReqBody:             st.reqBody,
+		StrippedUsage:       st.strippedUsage,
+		CommittedThenFailed: st.committedThenFailed,
+	}
+	cd.Attempts = e.captureAttempts(st)
+	if p := st.pendingCapture; p != nil {
+		cd.Attempts = append(cd.Attempts, AttemptCapture{
+			ChannelID:   st.pendingChannelID,
+			Model:       st.pendingModel,
+			UpstreamURL: redactURLKey(p.UpstreamURL),
+			ReqHeaders:  redactHeader(p.ReqHeaders), // B headers contain the upstream key, redact
+			ReqBody:     p.ReqBody,
+			// RespStatus stays 0 → "awaiting upstream response"
+		})
+	}
+	return cd
+}
+
+// captureAttempts maps the finished per-attempt raw captures (st.captures, parallel to st.attempts)
+// into public AttemptCapture values, redacted. Shared by buildCapture and buildLiveCapture.
+func (e *Engine) captureAttempts(st *requestState) []AttemptCapture {
+	if len(st.captures) == 0 {
+		return nil
+	}
+	out := make([]AttemptCapture, 0, len(st.captures))
 	for i, c := range st.captures {
 		ac := AttemptCapture{
 			UpstreamURL:       redactURLKey(c.UpstreamURL),
@@ -145,9 +204,9 @@ func (e *Engine) buildCapture(st *requestState) *CaptureData {
 			ac.FailureClass = st.attempts[i].failureClass
 			ac.PassedCommit = st.attempts[i].passedCommit
 		}
-		cd.Attempts = append(cd.Attempts, ac)
+		out = append(out, ac)
 	}
-	return cd
+	return out
 }
 
 // captureWorthRecording decides whether this request is worth recording under failed_only mode:

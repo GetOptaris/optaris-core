@@ -255,6 +255,185 @@ func TestCaptureFailedOnlySkipsSuccess(t *testing.T) {
 	}
 }
 
+// firstPhase returns the first recorded event of the given phase.
+func firstPhase(evs []optaris.Event, p optaris.Phase) (optaris.Event, bool) {
+	for _, e := range evs {
+		if e.Phase == p {
+			return e, true
+		}
+	}
+	return optaris.Event{}, false
+}
+
+// allPhase returns every recorded event of the given phase, in order.
+func allPhase(evs []optaris.Event, p optaris.Phase) []optaris.Event {
+	var out []optaris.Event
+	for _, e := range evs {
+		if e.Phase == p {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// Live capture: progress events carry a partial snapshot so the control plane can show an
+// in-progress request step by step — A on Received, the in-flight B (RespStatus 0) on
+// UpstreamRequest, and the finished B/C on AttemptEnd.
+func TestLiveCaptureOnProgressPhases(t *testing.T) {
+	up := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
+	cfg := singleChannelConfig("g1", "ch1", up.URL(), "test-model")
+	cfg.Settings.DefaultRetryN = 0
+	cfg.Settings.CaptureEnabled = true
+	cfg.Settings.CaptureMode = settings.CaptureModeAll
+	rec := &eventRecorder{}
+	te := newTestEngine(t, cfg)
+	te.eng.OnEvent(rec.sink)
+
+	resp, _ := te.call(t, callFor(model.FormatOpenAIChat, "test-model", false), "g1", "", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	rec.waitCompleted(t)
+	evs := rec.snapshot()
+
+	// Received: A is known, no attempts yet.
+	received, ok := firstPhase(evs, optaris.PhaseReceived)
+	if !ok || received.Capture == nil {
+		t.Fatal("Received event missing live Capture")
+	}
+	if len(received.Capture.ReqBody) == 0 {
+		t.Fatal("Received live Capture has empty A body")
+	}
+	if len(received.Capture.Attempts) != 0 {
+		t.Fatalf("Received live Capture attempts = %d, want 0", len(received.Capture.Attempts))
+	}
+	// A-side auth header redacted in the live snapshot too (client sent Authorization: Bearer user-secret).
+	if got := received.Capture.ReqHeaders.Get("Authorization"); got == "Bearer user-secret" {
+		t.Fatalf("A Authorization = %q, want redacted in live snapshot", got)
+	}
+
+	// UpstreamRequest: the in-flight B is visible, response not in yet (RespStatus 0).
+	upReq, ok := firstPhase(evs, optaris.PhaseUpstreamRequest)
+	if !ok || upReq.Capture == nil {
+		t.Fatal("UpstreamRequest event missing live Capture")
+	}
+	if len(upReq.Capture.Attempts) != 1 {
+		t.Fatalf("UpstreamRequest live attempts = %d, want 1", len(upReq.Capture.Attempts))
+	}
+	if b := upReq.Capture.Attempts[0]; b.RespStatus != 0 || len(b.ReqBody) == 0 {
+		t.Fatalf("in-flight B = {RespStatus:%d, ReqBody len:%d}, want {0, >0}", b.RespStatus, len(b.ReqBody))
+	}
+
+	// AttemptEnd: the attempt's full B/C is now present (RespStatus 200).
+	attEnd, ok := firstPhase(evs, optaris.PhaseAttemptEnd)
+	if !ok || attEnd.Capture == nil {
+		t.Fatal("AttemptEnd event missing live Capture")
+	}
+	if len(attEnd.Capture.Attempts) != 1 {
+		t.Fatalf("AttemptEnd live attempts = %d, want 1", len(attEnd.Capture.Attempts))
+	}
+	if attEnd.Capture.Attempts[0].RespStatus != http.StatusOK {
+		t.Fatalf("AttemptEnd B/C RespStatus = %d, want 200", attEnd.Capture.Attempts[0].RespStatus)
+	}
+}
+
+// Live capture under failed_only: progress events still carry the live snapshot (unfiltered), even
+// though the final Completed capture is filtered out for a clean success.
+func TestLiveCaptureUnfilteredUnderFailedOnly(t *testing.T) {
+	up := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
+	cfg := singleChannelConfig("g1", "ch1", up.URL(), "test-model")
+	cfg.Settings.DefaultRetryN = 0
+	cfg.Settings.CaptureEnabled = true
+	cfg.Settings.CaptureMode = settings.CaptureModeFailedOnly
+	rec := &eventRecorder{}
+	te := newTestEngine(t, cfg)
+	te.eng.OnEvent(rec.sink)
+
+	resp, _ := te.call(t, callFor(model.FormatOpenAIChat, "test-model", false), "g1", "", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	ev := rec.waitCompleted(t)
+	if ev.Capture != nil {
+		t.Fatalf("failed_only clean success should not carry a final Capture, got %+v", ev.Capture)
+	}
+	// But the live snapshots on the progress phases must still be present.
+	evs := rec.snapshot()
+	if r, ok := firstPhase(evs, optaris.PhaseReceived); !ok || r.Capture == nil {
+		t.Fatal("Received live Capture should exist even under failed_only")
+	}
+	if a, ok := firstPhase(evs, optaris.PhaseAttemptEnd); !ok || a.Capture == nil {
+		t.Fatal("AttemptEnd live Capture should exist even under failed_only")
+	}
+}
+
+// Live capture across a failover: the first upstream fails pre-commit, the engine switches to the
+// second. This exercises pendingCapture's set/clear cycle over two attempts — each UpstreamRequest
+// carries its own in-flight B (RespStatus 0), and the second AttemptEnd's live snapshot has both
+// attempts' B/C accumulated (no leftover pending entry).
+func TestLiveCaptureAcrossFailover(t *testing.T) {
+	bad := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat, statusCode: http.StatusInternalServerError})
+	good := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
+	cfg := optaris.Config{
+		Channels: []model.Channel{
+			{ID: "bad", Name: "bad", BaseURL: bad.URL(), APIKey: "up-secret", Models: []string{"test-model"}, PriceWeight: 0, Enabled: true},
+			{ID: "good", Name: "good", BaseURL: good.URL(), APIKey: "up-secret", Models: []string{"test-model"}, PriceWeight: 100, Enabled: true},
+		},
+		Groups:   []model.Group{{ID: "g1", Name: "g1", ChannelIDs: []string{"bad", "good"}}},
+		Settings: settings.Default(),
+	}
+	cfg.Settings.DefaultRetryN = 0 // one attempt per upstream, for cleaner assertions
+	cfg.Settings.CaptureEnabled = true
+	cfg.Settings.CaptureMode = settings.CaptureModeAll
+	rec := &eventRecorder{}
+	te := newTestEngine(t, cfg)
+	te.eng.OnEvent(rec.sink)
+
+	resp, _ := te.call(t, callFor(model.FormatOpenAIChat, "test-model", false), "g1", "", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	rec.waitCompleted(t)
+	evs := rec.snapshot()
+
+	// Two UpstreamRequest events, one per attempt; each carries its own in-flight B (RespStatus 0) as
+	// the last attempt entry, labeled with the right channel.
+	upReqs := allPhase(evs, optaris.PhaseUpstreamRequest)
+	if len(upReqs) != 2 {
+		t.Fatalf("UpstreamRequest count = %d, want 2", len(upReqs))
+	}
+	wantChannels := []string{"bad", "good"}
+	for i, ev := range upReqs {
+		if ev.Capture == nil || len(ev.Capture.Attempts) == 0 {
+			t.Fatalf("UpstreamRequest[%d] missing live Capture attempts", i)
+		}
+		inflight := ev.Capture.Attempts[len(ev.Capture.Attempts)-1] // the pending B is appended last
+		if inflight.RespStatus != 0 {
+			t.Fatalf("UpstreamRequest[%d] in-flight B RespStatus = %d, want 0", i, inflight.RespStatus)
+		}
+		if inflight.ChannelID != wantChannels[i] {
+			t.Fatalf("UpstreamRequest[%d] in-flight B ChannelID = %q, want %q", i, inflight.ChannelID, wantChannels[i])
+		}
+	}
+
+	// Two AttemptEnd events. The second (good) one's live snapshot must hold both attempts' finished
+	// B/C — no leftover pending entry (bad=500, good=200) — proving pendingCapture was cleared.
+	attEnds := allPhase(evs, optaris.PhaseAttemptEnd)
+	if len(attEnds) != 2 {
+		t.Fatalf("AttemptEnd count = %d, want 2", len(attEnds))
+	}
+	last := attEnds[1]
+	if last.Capture == nil || len(last.Capture.Attempts) != 2 {
+		t.Fatalf("final AttemptEnd live attempts = %d, want 2", len(last.Capture.Attempts))
+	}
+	if s := last.Capture.Attempts[0].RespStatus; s != http.StatusInternalServerError {
+		t.Fatalf("first attempt RespStatus = %d, want 500", s)
+	}
+	if s := last.Capture.Attempts[1].RespStatus; s != http.StatusOK {
+		t.Fatalf("second attempt RespStatus = %d, want 200", s)
+	}
+}
+
 // Config hot-reload: a group added via LoadConfig takes effect immediately for subsequent requests.
 func TestLoadConfigHotReload(t *testing.T) {
 	up := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
