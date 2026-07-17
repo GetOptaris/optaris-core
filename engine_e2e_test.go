@@ -265,6 +265,17 @@ func firstPhase(evs []optaris.Event, p optaris.Phase) (optaris.Event, bool) {
 	return optaris.Event{}, false
 }
 
+// allPhase returns every recorded event of the given phase, in order.
+func allPhase(evs []optaris.Event, p optaris.Phase) []optaris.Event {
+	var out []optaris.Event
+	for _, e := range evs {
+		if e.Phase == p {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // Live capture: progress events carry a partial snapshot so the control plane can show an
 // in-progress request step by step — A on Received, the in-flight B (RespStatus 0) on
 // UpstreamRequest, and the finished B/C on AttemptEnd.
@@ -353,6 +364,73 @@ func TestLiveCaptureUnfilteredUnderFailedOnly(t *testing.T) {
 	}
 	if a, ok := firstPhase(evs, optaris.PhaseAttemptEnd); !ok || a.Capture == nil {
 		t.Fatal("AttemptEnd live Capture should exist even under failed_only")
+	}
+}
+
+// Live capture across a failover: the first upstream fails pre-commit, the engine switches to the
+// second. This exercises pendingCapture's set/clear cycle over two attempts — each UpstreamRequest
+// carries its own in-flight B (RespStatus 0), and the second AttemptEnd's live snapshot has both
+// attempts' B/C accumulated (no leftover pending entry).
+func TestLiveCaptureAcrossFailover(t *testing.T) {
+	bad := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat, statusCode: http.StatusInternalServerError})
+	good := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})
+	cfg := optaris.Config{
+		Channels: []model.Channel{
+			{ID: "bad", Name: "bad", BaseURL: bad.URL(), APIKey: "up-secret", Models: []string{"test-model"}, PriceWeight: 0, Enabled: true},
+			{ID: "good", Name: "good", BaseURL: good.URL(), APIKey: "up-secret", Models: []string{"test-model"}, PriceWeight: 100, Enabled: true},
+		},
+		Groups:   []model.Group{{ID: "g1", Name: "g1", ChannelIDs: []string{"bad", "good"}}},
+		Settings: settings.Default(),
+	}
+	cfg.Settings.DefaultRetryN = 0 // one attempt per upstream, for cleaner assertions
+	cfg.Settings.CaptureEnabled = true
+	cfg.Settings.CaptureMode = settings.CaptureModeAll
+	rec := &eventRecorder{}
+	te := newTestEngine(t, cfg)
+	te.eng.OnEvent(rec.sink)
+
+	resp, _ := te.call(t, callFor(model.FormatOpenAIChat, "test-model", false), "g1", "", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	rec.waitCompleted(t)
+	evs := rec.snapshot()
+
+	// Two UpstreamRequest events, one per attempt; each carries its own in-flight B (RespStatus 0) as
+	// the last attempt entry, labeled with the right channel.
+	upReqs := allPhase(evs, optaris.PhaseUpstreamRequest)
+	if len(upReqs) != 2 {
+		t.Fatalf("UpstreamRequest count = %d, want 2", len(upReqs))
+	}
+	wantChannels := []string{"bad", "good"}
+	for i, ev := range upReqs {
+		if ev.Capture == nil || len(ev.Capture.Attempts) == 0 {
+			t.Fatalf("UpstreamRequest[%d] missing live Capture attempts", i)
+		}
+		inflight := ev.Capture.Attempts[len(ev.Capture.Attempts)-1] // the pending B is appended last
+		if inflight.RespStatus != 0 {
+			t.Fatalf("UpstreamRequest[%d] in-flight B RespStatus = %d, want 0", i, inflight.RespStatus)
+		}
+		if inflight.ChannelID != wantChannels[i] {
+			t.Fatalf("UpstreamRequest[%d] in-flight B ChannelID = %q, want %q", i, inflight.ChannelID, wantChannels[i])
+		}
+	}
+
+	// Two AttemptEnd events. The second (good) one's live snapshot must hold both attempts' finished
+	// B/C — no leftover pending entry (bad=500, good=200) — proving pendingCapture was cleared.
+	attEnds := allPhase(evs, optaris.PhaseAttemptEnd)
+	if len(attEnds) != 2 {
+		t.Fatalf("AttemptEnd count = %d, want 2", len(attEnds))
+	}
+	last := attEnds[1]
+	if last.Capture == nil || len(last.Capture.Attempts) != 2 {
+		t.Fatalf("final AttemptEnd live attempts = %d, want 2", len(last.Capture.Attempts))
+	}
+	if s := last.Capture.Attempts[0].RespStatus; s != http.StatusInternalServerError {
+		t.Fatalf("first attempt RespStatus = %d, want 500", s)
+	}
+	if s := last.Capture.Attempts[1].RespStatus; s != http.StatusOK {
+		t.Fatalf("second attempt RespStatus = %d, want 200", s)
 	}
 }
 

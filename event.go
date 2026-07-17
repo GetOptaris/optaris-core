@@ -19,14 +19,14 @@ import (
 type Phase int
 
 const (
-	PhaseReceived      Phase = iota // request received and parsed (model/stream/session known)
-	PhaseAttemptStart               // starting one attempt against some upstream
-	PhaseUpstreamRequest            // the gateway→upstream request (B) has been sent, response not yet received (live-capture point)
-	PhaseFirstToken                 // this attempt received its first content token (streaming only)
-	PhaseCommitted                  // this attempt passed the commit line (wrote 200, locked in the upstream; streaming only)
-	PhaseAttemptEnd                 // this attempt ended (success / failure)
-	PhaseFailover                   // the current upstream was cooled down, about to switch to the next
-	PhaseCompleted                  // request final state (fired after the response is fully written to the user, carrying the summary and capture)
+	PhaseReceived        Phase = iota // request received and parsed (model/stream/session known)
+	PhaseAttemptStart                 // starting one attempt against some upstream
+	PhaseUpstreamRequest              // the gateway→upstream request (B) has been sent, response not yet received (live-capture point)
+	PhaseFirstToken                   // this attempt received its first content token (streaming only)
+	PhaseCommitted                    // this attempt passed the commit line (wrote 200, locked in the upstream; streaming only)
+	PhaseAttemptEnd                   // this attempt ended (success / failure)
+	PhaseFailover                     // the current upstream was cooled down, about to switch to the next
+	PhaseCompleted                    // request final state (fired after the response is fully written to the user, carrying the summary and capture)
 )
 
 // Event is the payload of one lifecycle callback. Depending on Phase, only the relevant fields are
