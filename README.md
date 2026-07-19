@@ -116,7 +116,7 @@ func auth(next http.Handler) http.Handler {
 
 - **`model.Channel`** — one upstream. Carries its own `BaseURL` + `APIKey` (the credential swapped in on forward), the list of `Models` it serves (**exact string match**), a `PriceWeight`, an `Enabled` flag, and an optional `AllowedClients` allowlist (empty = every client; non-empty = only the listed client types may use this channel — see [How routing works](#how-routing-works)). IDs are consumer-generated (`ch_` prefix); the engine never mints IDs.
 - **`model.Group`** — a set of channels (`ChannelIDs`). A request routes to exactly one group; candidates are that group's channels that serve the requested model.
-- **`settings.Settings`** — global tunables: routing weights, ε, stats window, retry `N` + client rules, cooldown, body-size caps, the four timeouts, session-affinity switches, and capture switches. Client rules classify a request's User-Agent into a named client type, which drives both the per-request retry `N` and each channel's `AllowedClients` filter. Each name in a channel's `AllowedClients` must exactly match a rule's `Name`; an unmatched name (a typo, or client rules that predate the `Name` field) makes that channel unreachable for every client. `settings.Default()` gives you a sane baseline. Its JSON tags (snake_case) are the external config contract, so you can serialize it straight into your own store.
+- **`settings.Settings`** — global tunables: routing weights, ε, stats window, retry `N` + client rules, cooldown, body-size caps, the five timeouts, session-affinity switches, and capture switches. Client rules classify a request's User-Agent into a named client type, which drives both the per-request retry `N` and each channel's `AllowedClients` filter. Each name in a channel's `AllowedClients` must exactly match a rule's `Name`; an unmatched name (a typo, or client rules that predate the `Name` field) makes that channel unreachable for every client. `settings.Default()` gives you a sane baseline. Its JSON tags (snake_case) are the external config contract, so you can serialize it straight into your own store.
 
 Config is read-only to the engine. You own persistence: read config from your store, `New` or `LoadConfig` it in; when it changes, save it, then load the new `Config`. `Snapshot()` reads the current config back out.
 
@@ -172,18 +172,19 @@ For **streaming**, every attempt is split at the **commit line** — the moment 
 
 - **Before commit** — bytes are buffered, not forwarded. Failures here are invisible to the client: retry or switch upstream freely. Guarded by the **T1** timeout.
 - **At commit** — write the `200` header, flush the buffer, lock in this upstream, fire `Committed`.
-- **After commit** — no more retries. A mid-stream failure is written as a **format-specific in-stream error** on the already-committed `200`, and the stream terminates (outcome `failed`, but HTTP status stays `200`). Guarded by the **T2** idle timeout.
+- **After commit** — no more retries. A mid-stream failure is written as a **format-specific in-stream error** on the already-committed `200`, and the stream terminates (outcome `failed`, but HTTP status stays `200`). Guarded by the **T2** idle timeout plus the **MaxStreamDuration** hard cap.
 
 Non-streaming never commits mid-way. A committed-but-failed streaming attempt is a terminal state — it breaks out of the retry loop.
 
 ## Timeouts
 
-Four distinct timeouts, all in `settings.Settings`, all driven by an injectable clock:
+Five distinct timeouts, all in `settings.Settings` (T3 rides the injectable clock; the proxy-level stream/response timeouts use real wall-clock time):
 
 | Setting | Scope |
 | --- | --- |
 | `T1FirstEventTimeout` | Streaming, pre-commit: waiting for the start event. |
-| `T2IdleTimeout` | Streaming, post-commit: max gap between events (reset on each non-ping event). |
+| `T2IdleTimeout` | Streaming, post-commit: max gap between upstream bytes. **Any** upstream byte (including Claude `ping`s) resets it — a pure socket-liveness detector, so a long-thinking model that only emits pings stays alive. |
+| `MaxStreamDuration` | Streaming, post-commit: a hard wall-clock cap on the whole committed stream, armed at commit and never reset. Unlike T3 it **does** interrupt an in-flight committed attempt (writes an in-stream error on the `200`). `0` disables it. |
 | `T3FailoverTimeout` | Overall failover budget. **Soft** — checked only at upstream-switch boundaries, never interrupts an in-flight attempt. |
 | `NonStreamTimeout` | Waiting for a full non-streaming response body. |
 
