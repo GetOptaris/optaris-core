@@ -54,8 +54,9 @@ type Settings struct {
 	MaxResponseBodyBytes int64        `json:"max_response_body_bytes"` // non-streaming response body buffer limit (bytes)
 	T1FirstEventTimeout  Duration     `json:"t1_first_event_timeout"`  // T1 first-event timeout (streaming, pre-commit)
 	NonStreamTimeout     Duration     `json:"non_stream_timeout"`      // non-streaming response timeout
-	T2IdleTimeout        Duration     `json:"t2_idle_timeout"`         // T2 streaming idle timeout (post-commit)
+	T2IdleTimeout        Duration     `json:"t2_idle_timeout"`         // T2 streaming idle timeout (post-commit; any upstream byte, incl. pings, resets it)
 	T3FailoverTimeout    Duration     `json:"t3_failover_timeout"`     // T3 overall failover timeout
+	MaxStreamDuration    Duration     `json:"max_stream_duration"`     // post-commit hard wall-clock cap on a committed stream (0 = disabled)
 
 	SessionAffinityEnabled bool     `json:"session_affinity_enabled"` // session affinity master switch (on by default; degrades automatically when there's no session)
 	SessionAffinityTTL     Duration `json:"session_affinity_ttl"`     // session affinity idle TTL (renewed on each success; anchored to the upstream cache window)
@@ -86,6 +87,7 @@ func Default() Settings {
 		NonStreamTimeout:     Duration(4 * time.Minute),
 		T2IdleTimeout:        Duration(60 * time.Second),
 		T3FailoverTimeout:    Duration(5 * time.Minute),
+		MaxStreamDuration:    Duration(8 * time.Minute),
 
 		SessionAffinityEnabled: true,                       // on by default: degrades automatically without a session, low risk
 		SessionAffinityTTL:     Duration(10 * time.Minute), // anchored to the upstream cache window (Anthropic 5min / OpenAI 5–10min), with headroom

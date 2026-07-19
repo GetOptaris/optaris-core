@@ -168,13 +168,18 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 	state := sse.NewParseState()
 	acc := usage.NewAccumulator(in.Format) // accumulate upstream usage frame by frame (taken from raw bytes, not stripped)
 
-	var rawBuf []byte  // raw bytes buffered pre-commit (flushed out as a whole at commit)
-	var t2 *time.Timer // created only after commit: max gap between adjacent events
-	endSeen := false   // whether the end event has been seen
+	var rawBuf []byte             // raw bytes buffered pre-commit (flushed out as a whole at commit)
+	var t2 *time.Timer            // created only after commit: idle timer, reset by any upstream byte (incl. pings)
+	var hardCap *time.Timer       // created at commit when MaxStreamDuration > 0: post-commit total-duration cap
+	var hardCapC <-chan time.Time // nil until commit (stays nil when disabled); a nil channel never fires in select
+	endSeen := false              // whether the end event has been seen
 	// t1 was armed before the request was issued (above) and is reused here for the first-event wait.
 	defer func() {
 		if t2 != nil {
 			t2.Stop()
+		}
+		if hardCap != nil {
+			hardCap.Stop()
 		}
 	}()
 
@@ -193,6 +198,10 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 		res.Committed = true
 		res.StrippedUsage = strip // commit succeeded + strip: the final response body will strip the injected usage chunk (marker D)
 		t2 = time.NewTimer(time.Duration(in.Settings.T2IdleTimeout))
+		if d := time.Duration(in.Settings.MaxStreamDuration); d > 0 {
+			hardCap = time.NewTimer(d) // post-commit hard cap: anchored at commit, armed once, never reset
+			hardCapC = hardCap.C
+		}
 		if in.OnCommitted != nil {
 			in.OnCommitted()
 		}
@@ -205,7 +214,7 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 		for _, f := range frames {
 			cl := classifier.Classify(f, state)
 			if cl.Ignore {
-				continue // ping: doesn't participate in the decision, doesn't reset T2
+				continue // ping: doesn't participate in commit/end/usage decisions (T2 is reset at the byte level, so pings still keep the stream alive)
 			}
 			if cl.Usage != nil {
 				acc.Add(cl.Usage) // accumulate the usage reported by the upstream (Claude merges message_start/delta)
@@ -218,8 +227,6 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 				if !commit() {
 					return true
 				}
-			} else {
-				resetTimer(t2, time.Duration(in.Settings.T2IdleTimeout)) // a non-ping event resets T2
 			}
 			if cl.IsContent {
 				res.LastContentAt = now
@@ -240,8 +247,8 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 	}
 
 	for {
-		// Pre-commit use T1 (a single deadline, not reset per chunk); post-commit use T2 (reset on each
-		// non-ping event).
+		// Pre-commit use T1 (a single deadline, not reset per chunk); post-commit use T2 (reset by any
+		// upstream byte, incl. pings — see the reset in the msgs case below).
 		timeoutC := t1.C
 		if res.Committed {
 			timeoutC = t2.C
@@ -258,9 +265,20 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 			}
 			res.FailClass, res.RawErr = failT1Timeout, "timed out waiting for the start event"
 			return res
+		case <-hardCapC:
+			// Post-commit total-duration cap: the stream is still alive (bytes keep arriving) but has run
+			// past MaxStreamDuration without ending → terminate with an in-stream error on the committed 200.
+			aierr.WriteStream(w, in.Format, "upstream stream exceeded max duration")
+			res.FailClass, res.RawErr = failStreamBroken, "max stream duration exceeded"
+			return res
 		case m := <-msgs:
 			now := time.Now()
 			if len(m.data) > 0 {
+				// Any post-commit byte (including pings) proves the socket is still alive → reset the idle
+				// timer. t2 is nil pre-commit; the committing message arms it fresh in commit() below.
+				if t2 != nil {
+					resetTimer(t2, time.Duration(in.Settings.T2IdleTimeout))
+				}
 				// Capture tee: accumulate the upstream's raw bytes (all of them, pre- and post-commit),
 				// read-only side path — doesn't touch forwarding / timers / ctx. Over MaxResponseBodyBytes,
 				// truncate the diagnostic copy and mark it, **without affecting the full stream forwarded to

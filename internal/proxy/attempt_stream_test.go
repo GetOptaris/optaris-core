@@ -194,15 +194,50 @@ func TestAttemptStream_T2Idle(t *testing.T) {
 	}
 }
 
-// TestAttemptStream_PingDoesNotResetT2: after commit only pings are sent (Ignore) → T2 still fires
-// a failure.
-func TestAttemptStream_PingDoesNotResetT2(t *testing.T) {
+// TestAttemptStream_PingResetsIdleTimer: after commit only pings arrive for well past the idle
+// window, then a normal content+end follows → the pings keep the idle timer alive and the stream
+// succeeds (any upstream byte, incl. pings, resets T2).
+func TestAttemptStream_PingResetsIdleTimer(t *testing.T) {
+	start, content, end := framesClaude()
+	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, start)
+		flush(w)
+		// Ping every 15ms for ~90ms (well past T2=40ms); each ping must reset the idle timer.
+		tk := time.NewTicker(15 * time.Millisecond)
+		defer tk.Stop()
+		for i := 0; i < 6; i++ {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-tk.C:
+				if _, err := io.WriteString(w, claudePing); err != nil {
+					return
+				}
+				flush(w)
+			}
+		}
+		// The stream survived the ping-only phase; finish normally.
+		_, _ = io.WriteString(w, content+end)
+		flush(w)
+	})
+	in := mkInput(srv.URL, model.FormatClaude, true, "/v1/messages", "{}", nil)
+	in.Settings.T2IdleTimeout = ms(40)
+
+	_, res := run(in)
+	if !res.Committed || !res.Success {
+		t.Fatalf("pings should reset the idle timer, expected committed+success, got %+v", res)
+	}
+}
+
+// TestAttemptStream_MaxStreamDuration: after commit the upstream stays alive with pings but never
+// ends; with the idle timer large, only the post-commit hard cap can terminate the stream.
+func TestAttemptStream_MaxStreamDuration(t *testing.T) {
 	start, _, _ := framesClaude()
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, start)
 		flush(w)
-		// Send a ping every 15ms until canceled; pings should not reset T2(40ms).
 		tk := time.NewTicker(15 * time.Millisecond)
 		defer tk.Stop()
 		for {
@@ -218,11 +253,52 @@ func TestAttemptStream_PingDoesNotResetT2(t *testing.T) {
 		}
 	})
 	in := mkInput(srv.URL, model.FormatClaude, true, "/v1/messages", "{}", nil)
+	in.Settings.T2IdleTimeout = ms(1000)   // large: the idle timer must not fire first
+	in.Settings.MaxStreamDuration = ms(80) // the hard cap is what terminates the stream
+
+	rec, res := run(in)
+	if !res.Committed || res.Success || res.FailClass != failStreamBroken {
+		t.Fatalf("expected committed+stream_broken from the hard cap, got %+v", res)
+	}
+	if res.RawErr != "max stream duration exceeded" {
+		t.Errorf("expected the max-duration RawErr, got %q", res.RawErr)
+	}
+	if !strings.Contains(rec.Body.String(), "event: error") {
+		t.Errorf("should write a Claude in-stream error, body=%q", rec.Body.String())
+	}
+}
+
+// TestAttemptStream_MaxDurationDisabled: MaxStreamDuration=0 → no post-commit hard cap; a long
+// (ping-kept-alive) stream that eventually ends normally still succeeds.
+func TestAttemptStream_MaxDurationDisabled(t *testing.T) {
+	start, content, end := framesClaude()
+	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, start)
+		flush(w)
+		tk := time.NewTicker(15 * time.Millisecond)
+		defer tk.Stop()
+		for i := 0; i < 6; i++ {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-tk.C:
+				if _, err := io.WriteString(w, claudePing); err != nil {
+					return
+				}
+				flush(w)
+			}
+		}
+		_, _ = io.WriteString(w, content+end)
+		flush(w)
+	})
+	in := mkInput(srv.URL, model.FormatClaude, true, "/v1/messages", "{}", nil)
 	in.Settings.T2IdleTimeout = ms(40)
+	in.Settings.MaxStreamDuration = 0 // disabled
 
 	_, res := run(in)
-	if !res.Committed || res.FailClass != failStreamBroken {
-		t.Fatalf("ping should not reset T2, expected committed+stream_broken, got %+v", res)
+	if !res.Committed || !res.Success {
+		t.Fatalf("with the hard cap disabled a normally-ending stream should succeed, got %+v", res)
 	}
 }
 
