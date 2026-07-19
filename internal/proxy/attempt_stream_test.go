@@ -137,6 +137,38 @@ func TestAttemptStream_T1Timeout(t *testing.T) {
 	}
 }
 
+// TestAttemptStream_T1TimeoutBeforeHeaders: the upstream connects but never writes response headers
+// (Do blocks). T1 must still fire — it covers "request sent → first event", not just "headers →
+// first event". Before the fix this was unbounded and hung.
+func TestAttemptStream_T1TimeoutBeforeHeaders(t *testing.T) {
+	release := make(chan struct{})
+	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		// Never call WriteHeader/Flush: that keeps sharedClient.Do blocked on the response headers.
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	})
+	// Registered after mockUpstream's t.Cleanup(srv.Close), so it runs first (LIFO): unblock the
+	// handler before srv.Close waits on it. A pre-header client disconnect isn't observed server-side
+	// promptly, so we can't rely on r.Context() alone for fast teardown.
+	t.Cleanup(func() { close(release) })
+	in := mkInput(srv.URL, model.FormatOpenAIChat, true, "/v1/chat/completions", "{}", nil)
+	in.Settings.T1FirstEventTimeout = ms(40)
+
+	start := time.Now()
+	rec, res := run(in)
+	if res.Committed || res.FailClass != failT1Timeout {
+		t.Fatalf("expected t1_timeout+not committed, got %+v", res)
+	}
+	if rec.Body.Len() != 0 {
+		t.Errorf("must not write content when not committed, got %q", rec.Body.String())
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Errorf("T1 did not cover the header-wait phase: took %v (want < 500ms)", elapsed)
+	}
+}
+
 // TestAttemptStream_T2Idle: hangs after commit → exceeds T2, failure, committed, writes a
 // format-specific in-stream error, records one failure.
 func TestAttemptStream_T2Idle(t *testing.T) {

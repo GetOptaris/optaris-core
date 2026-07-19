@@ -115,6 +115,12 @@ type upstreamConfig struct {
 	hangAfterStart   time.Duration
 	delayAfterStart  time.Duration
 
+	// delayBeforeHeaders stalls the handler *before* writing any response header, so
+	// sharedClient.Do stays blocked. This exercises the "request sent → response headers" phase
+	// (covered by T1 / NonStreamTimeout after the fix), unlike delayBeforeStart which stalls only
+	// after the 200 headers are already flushed.
+	delayBeforeHeaders time.Duration
+
 	emitUsage        bool
 	onlyUsageIfAsked bool
 }
@@ -135,6 +141,12 @@ func newMockUpstream(t *testing.T, cfg upstreamConfig) *mockUpstream {
 		m.mu.Lock()
 		m.lastBody = body
 		m.mu.Unlock()
+
+		// Stall before writing any response header (ctx-aware, so a gateway timeout that cancels the
+		// request lets this handler return promptly and srv.Close doesn't hang).
+		if cfg.delayBeforeHeaders > 0 {
+			sleepOrDone(r.Context(), cfg.delayBeforeHeaders)
+		}
 
 		if cfg.failFirstN > 0 && n <= int64(cfg.failFirstN) {
 			http.Error(w, `{"error":"mock transient failure"}`, http.StatusInternalServerError)

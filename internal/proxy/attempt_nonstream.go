@@ -39,13 +39,22 @@ func attemptNonStream(ctx context.Context, w http.ResponseWriter, in Input) (res
 		}
 	}
 
-	resp, err := sharedClient.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			res.ClientCanceled = true
-		} else {
-			res.FailClass, res.RawErr = failTransport, trunc(err.Error())
-		}
+	// Arm NonStreamTimeout before issuing the request so it covers the full "request sent → full body
+	// read" interval — including the wait for response headers inside Do, which the old code left
+	// unbounded. The same timer is reused by the body-read select below (a single continuous budget).
+	nst := time.NewTimer(time.Duration(in.Settings.NonStreamTimeout))
+	defer nst.Stop()
+
+	resp, timedOut, canceled, derr := issueRequest(ctx, cancel, req, nst)
+	switch {
+	case canceled:
+		res.ClientCanceled = true
+		return res
+	case timedOut:
+		res.FailClass, res.RawErr = failNonStreamTO, "non-streaming response timed out"
+		return res
+	case derr != nil:
+		res.FailClass, res.RawErr = failTransport, trunc(derr.Error())
 		return res
 	}
 	defer resp.Body.Close()
@@ -90,7 +99,7 @@ func attemptNonStream(ctx context.Context, w http.ResponseWriter, in Input) (res
 	case <-ctx.Done():
 		res.ClientCanceled = true
 		return res
-	case <-time.After(time.Duration(in.Settings.NonStreamTimeout)):
+	case <-nst.C:
 		res.FailClass, res.RawErr = failNonStreamTO, "non-streaming response timed out"
 		return res
 	case rr := <-done:
