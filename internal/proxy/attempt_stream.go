@@ -76,13 +76,23 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 		}
 	}
 
-	resp, err := sharedClient.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			res.ClientCanceled = true
-		} else {
-			res.FailClass, res.RawErr = failTransport, trunc(err.Error())
-		}
+	// Arm T1 before issuing the request so it covers the full "request sent → first start event"
+	// interval — including the wait for response headers inside Do, which the old code left unbounded.
+	// The same t1 is reused by the main loop below (a single continuous deadline). Armed after the
+	// OnUpstreamRequest capture callback so a slow subscriber doesn't eat the T1 budget.
+	t1 := time.NewTimer(time.Duration(in.Settings.T1FirstEventTimeout))
+	defer t1.Stop()
+
+	resp, timedOut, canceled, derr := issueRequest(ctx, cancel, req, t1)
+	switch {
+	case canceled:
+		res.ClientCanceled = true
+		return res
+	case timedOut:
+		res.FailClass, res.RawErr = failT1Timeout, "timed out waiting for response headers"
+		return res
+	case derr != nil:
+		res.FailClass, res.RawErr = failTransport, trunc(derr.Error())
 		return res
 	}
 	defer resp.Body.Close()
@@ -161,8 +171,7 @@ func attemptStream(ctx context.Context, w http.ResponseWriter, in Input) (res At
 	var rawBuf []byte  // raw bytes buffered pre-commit (flushed out as a whole at commit)
 	var t2 *time.Timer // created only after commit: max gap between adjacent events
 	endSeen := false   // whether the end event has been seen
-	t1 := time.NewTimer(time.Duration(in.Settings.T1FirstEventTimeout))
-	defer t1.Stop()
+	// t1 was armed before the request was issued (above) and is reused here for the first-event wait.
 	defer func() {
 		if t2 != nil {
 			t2.Stop()

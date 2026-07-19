@@ -53,10 +53,10 @@ For **streaming**, `attemptStream` (`internal/proxy/attempt_stream.go`) splits e
 
 Four distinct timeouts, all in `settings.Settings`, all driven by the injectable clock:
 
-- **T1** (`T1FirstEventTimeout`) — streaming, pre-commit: waiting for the start event.
+- **T1** (`T1FirstEventTimeout`) — streaming, pre-commit: a single budget spanning **request sent → response headers → start event** (armed before `sharedClient.Do`, which blocks until the upstream response headers arrive, then reused by the read loop). Covers the header-wait phase, so a stall after connect but before headers can't hang unbounded.
 - **T2** (`T2IdleTimeout`) — streaming, post-commit: max gap between events.
 - **T3** (`T3FailoverTimeout`) — overall failover budget. A **soft** cap: only checked at upstream-switch boundaries, never interrupts an in-flight attempt.
-- **NonStreamTimeout** — waiting for a full non-streaming response body.
+- **NonStreamTimeout** — non-streaming: a single budget spanning **request sent → response headers → full response body** (same header-wait coverage as T1).
 
 ## Routing (pure functions)
 

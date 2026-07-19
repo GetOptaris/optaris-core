@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getoptaris/optaris-core/model"
 )
@@ -59,6 +60,33 @@ func TestAttemptNonStream_Non200(t *testing.T) {
 	_, res := run(in)
 	if res.Committed || res.Success || res.FailClass != failStatus {
 		t.Fatalf("expected status+not committed, got %+v", res)
+	}
+}
+
+// TestAttemptNonStream_TimeoutBeforeHeaders: the upstream connects but never writes response headers
+// (Do blocks). NonStreamTimeout must still fire — it covers "request sent → full body", not just the
+// body read after headers arrive. Before the fix this was unbounded and hung.
+func TestAttemptNonStream_TimeoutBeforeHeaders(t *testing.T) {
+	release := make(chan struct{})
+	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		// Never write headers: sharedClient.Do stays blocked.
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	})
+	// Runs before srv.Close (LIFO): unblock the handler so teardown doesn't wait on it.
+	t.Cleanup(func() { close(release) })
+	in := mkInput(srv.URL, model.FormatOpenAIChat, false, "/v1/chat/completions", "{}", nil)
+	in.Settings.NonStreamTimeout = ms(40)
+
+	start := time.Now()
+	_, res := run(in)
+	if res.Committed || res.Success || res.FailClass != failNonStreamTO {
+		t.Fatalf("expected non_stream_timeout+not committed, got %+v", res)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Errorf("NonStreamTimeout did not cover the header-wait phase: took %v (want < 500ms)", elapsed)
 	}
 }
 

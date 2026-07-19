@@ -157,6 +157,52 @@ func TestFailoverSwitchesUpstream(t *testing.T) {
 	}
 }
 
+// Failover on a pre-header stall: upstream #1 accepts the connection but never sends response
+// headers (sharedClient.Do blocks). T1 must fire during that header wait — before the fix it did
+// not, so the request hung on the stalled upstream. With T1 firing, the stall is a pre-commit
+// failure and routing fails over to the fast upstream #2. Distinguishes fixed from buggy: without
+// the fix, upstream #1's 1s header delay eventually completes and it succeeds on its own (no
+// failover, elapsed ≥ 1s); with the fix, T1 fires at 50ms and #2 serves the request.
+func TestFailoverOnHeaderStall(t *testing.T) {
+	bad := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat, stream: true, delayBeforeHeaders: time.Second})
+	good := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat, stream: true})
+	cfg := optaris.Config{
+		Channels: []model.Channel{
+			{ID: "bad", Name: "bad", BaseURL: bad.URL(), APIKey: "x", Models: []string{"test-model"}, PriceWeight: 0, Enabled: true},
+			{ID: "good", Name: "good", BaseURL: good.URL(), APIKey: "x", Models: []string{"test-model"}, PriceWeight: 100, Enabled: true},
+		},
+		Groups:   []model.Group{{ID: "g1", Name: "g1", ChannelIDs: []string{"bad", "good"}}},
+		Settings: settings.Default(),
+	}
+	cfg.Settings.DefaultRetryN = 0                                              // one attempt per upstream, for cleaner assertions
+	cfg.Settings.T1FirstEventTimeout = settings.Duration(50 * time.Millisecond) // must fire during the header wait
+	rec := &eventRecorder{}
+	te := newTestEngine(t, cfg)
+	te.eng.OnEvent(rec.sink)
+
+	start := time.Now()
+	resp, body := te.call(t, callFor(model.FormatOpenAIChat, "test-model", true), "g1", "", "")
+	elapsed := time.Since(start)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+	}
+	if bad.Hits() != 1 || good.Hits() != 1 {
+		t.Fatalf("hits bad=%d good=%d, want 1/1", bad.Hits(), good.Hits())
+	}
+	if elapsed > 900*time.Millisecond {
+		t.Fatalf("request took %v: T1 did not cut off the stalled header wait (want < 900ms)", elapsed)
+	}
+	rec.waitCompleted(t)
+	evs := rec.snapshot()
+	if countPhase(evs, optaris.PhaseFailover) != 1 {
+		t.Fatalf("PhaseFailover = %d, want 1", countPhase(evs, optaris.PhaseFailover))
+	}
+	ev, _ := rec.completed()
+	if ev.Outcome != "success" {
+		t.Fatalf("outcome = %q, want success", ev.Outcome)
+	}
+}
+
 // Missing route context → fail-loud 401.
 func TestMissingRouteContextFailsLoud(t *testing.T) {
 	up := newMockUpstream(t, upstreamConfig{format: model.FormatOpenAIChat})

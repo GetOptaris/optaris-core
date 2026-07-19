@@ -170,3 +170,53 @@ func resetTimer(t *time.Timer, d time.Duration) {
 	}
 	t.Reset(d)
 }
+
+// doResult is the single value the request goroutine hands back to issueRequest.
+type doResult struct {
+	resp *http.Response
+	err  error
+}
+
+// issueRequest sends req and waits for the upstream response headers, bounded by timer t and the
+// caller's parent ctx. Crucially, t is armed by the caller *before* this call and REUSED for the
+// caller's next phase (streaming: the first-event wait; non-streaming: the body read), so a single
+// continuous budget spans "request sent → response headers → first event / full body". This is what
+// closes the coverage gap: sharedClient.Do blocks until the response headers arrive, so arming the
+// timeout only after Do returns (as the old code did) left the header-wait phase bounded by nothing
+// but the transport's dial/TLS timeouts — a stall after connect but before headers hung forever.
+//
+// ctx is the parent (user) request context, watched only to detect a client disconnect — never our
+// own timeout-cancel, which is why we watch ctx and not the reqCtx child. On abandonment (timeout or
+// disconnect) it cancels the in-flight request and closes any response body that raced through, so
+// no goroutine or connection leaks. Exactly one outcome is set: resp != nil (success), timedOut,
+// canceled, or err != nil (transport error).
+func issueRequest(ctx context.Context, cancel context.CancelFunc, req *http.Request, t *time.Timer) (resp *http.Response, timedOut, canceled bool, err error) {
+	doCh := make(chan doResult, 1) // buffered: the goroutine sends exactly once and never blocks, even after we abandon it
+	go func() { r, e := sharedClient.Do(req); doCh <- doResult{r, e} }()
+	select {
+	case <-ctx.Done():
+		// Client disconnected: cancel the upstream request and drain the goroutine so it can't leak a
+		// connection (Do returns promptly once the request ctx is canceled).
+		cancel()
+		if dr := <-doCh; dr.resp != nil {
+			dr.resp.Body.Close()
+		}
+		return nil, false, true, nil
+	case <-t.C:
+		cancel()
+		if dr := <-doCh; dr.resp != nil {
+			dr.resp.Body.Close()
+		}
+		return nil, true, false, nil
+	case dr := <-doCh:
+		if dr.err != nil {
+			if ctx.Err() != nil {
+				// Do failed because the parent ctx (a child of which req was built with) was canceled: a
+				// client disconnect, not an upstream failure.
+				return nil, false, true, nil
+			}
+			return nil, false, false, dr.err
+		}
+		return dr.resp, false, false, nil
+	}
+}
