@@ -45,16 +45,17 @@ For **streaming**, `attemptStream` (`internal/proxy/attempt_stream.go`) splits e
 
 - **Before commit**: bytes are buffered, not forwarded. Failures here are invisible to the client — retry or switch upstream freely. Guarded by the **T1** timeout (`T1FirstEventTimeout`).
 - **At commit**: write the `200` header, flush the buffered bytes, lock in this upstream. Fires `OnCommitted`.
-- **After commit**: no more retries. A mid-stream failure is written as a **format-specific in-stream error** on the already-committed `200` and the stream is terminated (outcome `failed`, but HTTP status stays 200). Guarded by the **T2** idle timeout (`T2IdleTimeout`, reset on each non-ping event).
+- **After commit**: no more retries. A mid-stream failure is written as a **format-specific in-stream error** on the already-committed `200` and the stream is terminated (outcome `failed`, but HTTP status stays 200). Guarded by the **T2** idle timeout (`T2IdleTimeout`, reset by any upstream byte, incl. `ping`s) plus the **MaxStreamDuration** post-commit hard cap (a total-duration ceiling that *does* interrupt the committed attempt).
 
 `res.Committed` vs `res.Success` in `AttemptResult` encode this. In the `serve` loop, `res.Committed` (even without success) is a terminal state — it breaks out of the retry loop. Non-streaming (`attempt_nonstream.go`) never commits mid-way (`Committed` is always false).
 
 ## Timeouts
 
-Four distinct timeouts, all in `settings.Settings`, all driven by the injectable clock:
+Five distinct timeouts, all in `settings.Settings` (T3 rides the injectable clock; the proxy-level stream/response timeouts use real wall-clock time):
 
 - **T1** (`T1FirstEventTimeout`) — streaming, pre-commit: a single budget spanning **request sent → response headers → start event** (armed before `sharedClient.Do`, which blocks until the upstream response headers arrive, then reused by the read loop). Covers the header-wait phase, so a stall after connect but before headers can't hang unbounded.
-- **T2** (`T2IdleTimeout`) — streaming, post-commit: max gap between events.
+- **T2** (`T2IdleTimeout`) — streaming, post-commit: max gap between upstream bytes. **Any** upstream byte (including Claude `ping`s) resets it, so it detects a truly idle/dead socket rather than slow generation — a long-thinking model that only emits pings stays alive.
+- **MaxStreamDuration** — streaming, post-commit: a hard wall-clock cap on the whole committed stream, armed at commit and never reset. Unlike T3 it **does** interrupt an in-flight committed attempt (writes an in-stream error on the `200`). `0` disables it. Bounds an upstream that stays alive (keeps trickling bytes/pings) but never ends — the case T2 can no longer catch once pings reset it.
 - **T3** (`T3FailoverTimeout`) — overall failover budget. A **soft** cap: only checked at upstream-switch boundaries, never interrupts an in-flight attempt.
 - **NonStreamTimeout** — non-streaming: a single budget spanning **request sent → response headers → full response body** (same header-wait coverage as T1).
 

@@ -137,5 +137,5 @@ func framesGemini() (start, content, end string) {
 }
 
 // claudePing is one Claude ping frame (Ignore), used to verify ping does not participate in
-// decisions / does not reset T2.
+// commit/end/usage decisions but (post-commit) still keeps the idle timer alive as an upstream byte.
 const claudePing = "event: ping\ndata: {\"type\":\"ping\"}\n\n"
