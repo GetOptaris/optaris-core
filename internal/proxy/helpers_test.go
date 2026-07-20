@@ -59,7 +59,7 @@ type testingTB interface {
 	Fatalf(string, ...any)
 }
 
-// testSettings returns the default settings (T1/T2=60s, non-streaming=4m, response-body cap 20MB).
+// testSettings returns the default settings (T1=60s, T2=90s, non-streaming=4m, response-body cap 20MB).
 // Tests override timeouts / caps as needed.
 func testSettings() settings.Settings { return settings.Default() }
 

@@ -85,9 +85,9 @@ func Default() Settings {
 		MaxResponseBodyBytes: 20 * 1024 * 1024,
 		T1FirstEventTimeout:  Duration(60 * time.Second),
 		NonStreamTimeout:     Duration(4 * time.Minute),
-		T2IdleTimeout:        Duration(60 * time.Second),
+		T2IdleTimeout:        Duration(90 * time.Second),
 		T3FailoverTimeout:    Duration(5 * time.Minute),
-		MaxStreamDuration:    Duration(8 * time.Minute),
+		MaxStreamDuration:    Duration(10 * time.Minute),
 
 		SessionAffinityEnabled: true,                       // on by default: degrades automatically without a session, low risk
 		SessionAffinityTTL:     Duration(10 * time.Minute), // anchored to the upstream cache window (Anthropic 5min / OpenAI 5–10min), with headroom
